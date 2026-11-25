@@ -32,3 +32,8 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 
 ## v1.2.1 — 2026-11-25
 - feat: `Create public repo (one time).bat` — installs GitHub CLI if needed, signs in once, creates the public repo and pushes both versions
+
+## v2.0.0 — 2026-11-25
+- feat: private repo becomes a full backup of the Dream Routine folder (sign-in file excluded); app moved under `Dream App/`
+- feat: public repo is generated from the app code only (`tools/sync_public_branch.py`), clean history
+- feat: every app launch snapshots changes, then pushes private + public automatically
