@@ -1,0 +1,21 @@
+{
+  "name": "Your name",
+  "theme": "dark",
+  "accent": "#0a84ff",
+  "accent2": "#5e5ce6",
+  "refresh_seconds": 10,
+  "notifications": true,
+  "targets": { "weekday": 1.5, "sat": 3.0, "sun": 2.0 },
+  "timer": {
+    "work": 45, "sessions": 5, "break": 10, "long_every": 3, "long_break": 30,
+    "labels": ["Cloud exam", "DSA", "Reading"],
+    "sound": true
+  },
+  "milestones": [
+    { "label": "Cloud Fundamentals exam (example)", "date": "2027-03-31" }
+  ],
+  "reminders": [
+    { "label": "Log your day", "time": "21:20", "days": "daily" },
+    { "label": "Weekly review", "time": "18:00", "days": "sun" }
+  ]
+}

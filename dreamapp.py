@@ -1,0 +1,1738 @@
+#!/usr/bin/env python3
+"""Dream Routine app v2 — local desktop dashboard over the Dream Routine markdown files.
+
+Run:   python dreamapp.py   ->  http://localhost:8788
+       (or double-click "Start Dream App.bat" in this folder: opens as a desktop window)
+
+- Local sign-in (first run creates the admin account; password stored as salted PBKDF2 hash
+  in config/auth.json — delete that file to reset).
+- Auto-sync every N seconds (Settings): detects file changes, refreshes views, checks the
+  routine schedule + reminders and fires desktop notifications.
+- Everything editable lives in config/settings.json (Settings page) — nothing hard-coded.
+- Reads/writes the SAME files Claude uses, so the app and Claude desktop never drift apart.
+Stdlib only.
+"""
+import datetime
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(APP_DIR)            # the Dream Routine folder
+APP_REL = os.path.basename(APP_DIR)        # "Dream App"
+PORT = 8788
+ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+INTERVAL = {1: 0, 2: 1, 3: 3, 4: 7, 5: 14}  # Leitner box -> days until next review
+SESSION_TTL = 12 * 3600
+PBKDF2_ITER = 200_000
+INBOX_HEADER = "# Log inbox — app-written; the nightly nudge files these into 06 and clears them\n\n"
+DAY_SPECS = {"daily", "weekdays", "weekends", "sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
+DEFAULT_SETTINGS = {
+    "name": "Friend",
+    "theme": "dark",                      # dark | light | system
+    "accent": "#0a84ff",
+    "accent2": "#5e5ce6",
+    "refresh_seconds": 10,
+    "notifications": True,
+    "targets": {"weekday": 1.5, "sat": 3, "sun": 2},
+    "timer": {"work": 45, "sessions": 5, "break": 5, "long_every": 3, "long_break": 30,
+              "labels": ["Study", "DSA", "Reading"], "sound": True},
+    "milestones": [
+        {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
+    ],
+    "reminders": [
+        {"label": "Log your day", "time": "21:20", "days": "daily"},
+        {"label": "Sunday weekly review", "time": "18:00", "days": "sun"},
+    ],
+}
+
+
+def A(p):
+    return f"{APP_REL}/{p}"
+
+
+# ---------------- file helpers (every path confined to the Dream Routine folder) ----------------
+def safe(rel):
+    root = os.path.realpath(ROOT)
+    full = os.path.realpath(os.path.join(ROOT, rel))
+    if not (full == root or full.startswith(root + os.sep)):
+        raise ValueError("path outside Dream Routine folder")
+    return full
+
+
+def read(rel, default=""):
+    try:
+        with open(safe(rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except Exception:
+        return default
+
+
+def write(rel, text):
+    full = safe(rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def append(rel, text):
+    full = safe(rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "a", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def writable(rel):
+    rel = rel.replace("\\", "/")
+    return os.path.basename(rel) == "FINDINGS.md" or (rel.startswith("notes/") and rel.endswith(".md"))
+
+
+def md_files(folder):
+    d = os.path.join(ROOT, folder)
+    if not os.path.isdir(d):
+        return []
+    return [f"{folder}/{f}" for f in sorted(os.listdir(d)) if f.endswith(".md") and not f.startswith("_")]
+
+
+# ---------------- auth ----------------
+AUTH_REL = A("config/auth.json")
+SESSIONS = {}
+FAILS = []
+LOCK = threading.Lock()
+
+
+def auth_exists():
+    return os.path.exists(safe(AUTH_REL))
+
+
+def hash_pw(pw, salt, iters=PBKDF2_ITER):
+    return hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, iters).hex()
+
+
+def set_auth(user, pw):
+    salt = secrets.token_bytes(16)
+    write(AUTH_REL, json.dumps({"user": user, "salt": salt.hex(), "hash": hash_pw(pw, salt), "iter": PBKDF2_ITER}, indent=1))
+
+
+def check_auth(user, pw):
+    try:
+        a = json.loads(read(AUTH_REL))
+        good_user = hmac.compare_digest(user.encode("utf-8"), a["user"].encode("utf-8"))
+        good_pw = hmac.compare_digest(hash_pw(pw, bytes.fromhex(a["salt"]), a.get("iter", PBKDF2_ITER)), a["hash"])
+        return good_user and good_pw
+    except Exception:
+        return False
+
+
+def auth_user():
+    try:
+        return json.loads(read(AUTH_REL)).get("user", "")
+    except Exception:
+        return ""
+
+
+def new_session(user):
+    tok = secrets.token_urlsafe(32)
+    with LOCK:
+        SESSIONS[tok] = {"user": user, "exp": time.time() + SESSION_TTL}
+    return tok
+
+
+def locked_out():
+    now = time.time()
+    with LOCK:
+        FAILS[:] = [t for t in FAILS if now - t < 300]
+        return len(FAILS) >= 5 and now - FAILS[-1] < 60
+
+
+# ---------------- settings ----------------
+def load_settings():
+    s = json.loads(json.dumps(DEFAULT_SETTINGS))
+    try:
+        cur = json.loads(read(A("config/settings.json"), "{}") or "{}")
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if k in s:
+                    s[k] = v
+    except Exception:
+        pass
+    return s
+
+
+def clean_timer(t):
+    t = t if isinstance(t, dict) else {}
+    d = DEFAULT_SETTINGS["timer"]
+
+    def rng(k, lo, hi):
+        v = int(t.get(k, d[k]))
+        if not lo <= v <= hi:
+            raise ValueError(f"timer {k} must be {lo}–{hi}")
+        return v
+    labels = [str(x).strip()[:24] for x in t.get("labels", d["labels"]) if str(x).strip()][:12]
+    return {"work": rng("work", 1, 180), "sessions": rng("sessions", 1, 12), "break": rng("break", 0, 60),
+            "long_every": rng("long_every", 1, 12), "long_break": rng("long_break", 0, 90),
+            "labels": labels or list(d["labels"]), "sound": bool(t.get("sound", True))}
+
+
+def clean_settings(b):
+    hexcol = re.compile(r"^#[0-9a-fA-F]{6}$")
+    s = {}
+    s["name"] = str(b.get("name", "Friend")).strip()[:40] or "Friend"
+    s["theme"] = b.get("theme") if b.get("theme") in ("dark", "light", "system") else "dark"
+    for k in ("accent", "accent2"):
+        v = str(b.get(k, DEFAULT_SETTINGS[k]))
+        if not hexcol.match(v):
+            raise ValueError(f"{k} must be a colour like #7c9cff")
+        s[k] = v
+    r = int(b.get("refresh_seconds", 10))
+    if not 5 <= r <= 300:
+        raise ValueError("sync interval must be 5–300 seconds")
+    s["refresh_seconds"] = r
+    s["notifications"] = bool(b.get("notifications", True))
+    t = b.get("targets", {})
+    s["targets"] = {}
+    for k in ("weekday", "sat", "sun"):
+        v = float(t.get(k, DEFAULT_SETTINGS["targets"][k]))
+        if not 0 <= v <= 12:
+            raise ValueError("study targets must be 0–12 hours")
+        s["targets"][k] = v
+    s["timer"] = clean_timer(b.get("timer"))
+    s["milestones"] = []
+    for m in b.get("milestones", [])[:12]:
+        label, date = str(m.get("label", "")).strip()[:60], str(m.get("date", ""))
+        if not label:
+            continue
+        datetime.date.fromisoformat(date)
+        s["milestones"].append({"label": label, "date": date})
+    s["reminders"] = []
+    for m in b.get("reminders", [])[:20]:
+        label, tm, days = str(m.get("label", "")).strip()[:60], str(m.get("time", "")), str(m.get("days", "daily")).lower()
+        if not label:
+            continue
+        if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", tm):
+            raise ValueError(f"reminder time '{tm}' must be HH:MM")
+        if not all(x.strip() in DAY_SPECS for x in days.split(",")):
+            raise ValueError(f"reminder days '{days}' not recognised")
+        s["reminders"].append({"label": label, "time": tm, "days": days})
+    return s
+
+
+# ---------------- routine schedule (parsed from 03, weekday table) ----------------
+def routine_blocks():
+    blocks = []
+    for ln in read("03-Daily-Routine.md").splitlines():
+        if not ln.startswith("|"):
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        for i, c in enumerate(cells):
+            m = re.match(r"^(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})$", c)
+            if m:
+                label = re.sub(r"\*\*|`", "", cells[i + 1] if i + 1 < len(cells) else "")
+                blocks.append({"start": m.group(1).zfill(5), "end": m.group(2).zfill(5), "label": label,
+                               "p": cells[0].replace("*", "") if i > 0 else ""})
+                break
+    return blocks
+
+
+# ---------------- sync fingerprint ----------------
+WATCH_FILES = ["06-Weekly-Log.md", "03-Daily-Routine.md", "04-90-Day-Plan.md", "05-Money-Plan.md", "07-Study-Protocol.md"]
+WATCH_DIRS = ["notes", "labs", A("inbox"), A("flashcards"), A("quizzes"), A("config"), A("data")]
+
+
+def fingerprint():
+    h = hashlib.md5()
+    for rel in WATCH_FILES:
+        try:
+            st = os.stat(safe(rel))
+            h.update(f"{rel}{st.st_mtime_ns}{st.st_size}".encode())
+        except OSError:
+            pass
+    for d in WATCH_DIRS:
+        for dp, dn, fn in os.walk(os.path.join(ROOT, d)):
+            dn[:] = sorted(x for x in dn if not x.startswith((".", "__")))
+            for f in sorted(fn):
+                try:
+                    st = os.stat(os.path.join(dp, f))
+                    h.update(f"{dp}/{f}{st.st_mtime_ns}{st.st_size}".encode())
+                except OSError:
+                    pass
+    return h.hexdigest()
+
+
+# ---------------- dashboard / log / inbox ----------------
+def week_log():
+    t = read("06-Weekly-Log.md")
+    m = re.search(r"^## (Week[^\n]*)", t, re.M)
+    if not m:
+        return "", []
+    title, rest = m.group(1), t[m.start():]
+    i = rest.find("**Daily log:**")
+    lines = []
+    if i >= 0:
+        for ln in rest[i:].splitlines()[1:]:
+            if ln.startswith("- "):
+                lines.append(ln[2:])
+            elif ln.strip() == "" and not lines:
+                continue
+            else:
+                break
+    return title, lines
+
+
+def inbox_entries():
+    return [l for l in read(A("inbox/log-inbox.md")).splitlines() if l.startswith("- ")]
+
+
+def week_stats(lines):
+    logged = [l for l in lines if "#1" in l]
+    hours = 0.0
+    for l in logged:
+        m = re.search(r"study\s*~?([\d.]+)\s*/", l)
+        if m:
+            try:
+                hours += float(m.group(1))
+            except ValueError:
+                pass
+    return {"logged": len(logged), "hit": sum(1 for l in logged if re.search(r"#1\s*✓", l)), "hours": round(hours, 1)}
+
+
+def focus_data():
+    try:
+        return json.loads(read(A("data/focus.json"), "{}") or "{}")
+    except Exception:
+        return {}
+
+
+def dashboard():
+    title, lines = week_log()
+    inbox = [l[2:] for l in inbox_entries()]
+    return {
+        "week_title": title,
+        "week_log": lines,
+        "week_stats": week_stats(lines + inbox),
+        "inbox": inbox,
+        "cards_due": sum(1 for c in cards_with_progress() if c["due_now"]),
+        "open_mistakes": len(re.findall(r"\|\s*Open\s*\|", read("labs/MISTAKES.md"))),
+        "quiz_results": [l[2:] for l in read(A("quizzes/_results.md")).splitlines() if l.startswith("- ")][-5:],
+        "focus_today": focus_data().get(datetime.date.today().isoformat(), 0)
+        + sum(x["minutes"] for x in sessions_between(datetime.date.today().isoformat(), datetime.date.today().isoformat())),
+    }
+
+
+def add_log(line):
+    d = datetime.date.today()
+    if not read(A("inbox/log-inbox.md")):
+        write(A("inbox/log-inbox.md"), INBOX_HEADER)
+    append(A("inbox/log-inbox.md"), f"- {d.isoformat()} ({d.strftime('%a')}): {line.strip()[:600]}\n")
+
+
+def inbox_op(b):
+    ents = inbox_entries()
+    i = int(b["index"])
+    if not 0 <= i < len(ents):
+        raise ValueError("that entry no longer exists — it may have just been filed by Claude")
+    if b["action"] == "delete":
+        ents.pop(i)
+    elif b["action"] == "update":
+        head, sep, _ = ents[i].partition("): ")
+        ents[i] = f"{head}{sep}{b['line'].strip()[:600]}" if sep else "- " + b["line"].strip()[:600]
+    else:
+        raise ValueError("unknown action")
+    write(A("inbox/log-inbox.md"), INBOX_HEADER + "".join(e + "\n" for e in ents))
+
+
+def add_focus(minutes):
+    minutes = int(minutes)
+    if not 1 <= minutes <= 180:
+        raise ValueError("minutes out of range")
+    d = focus_data()
+    k = datetime.date.today().isoformat()
+    d[k] = d.get(k, 0) + minutes
+    write(A("data/focus.json"), json.dumps(d, indent=1))
+
+
+# ---------------- focus sessions (Engross-style log) ----------------
+SESS_REL = A("data/sessions.json")
+
+
+def load_sessions():
+    try:
+        v = json.loads(read(SESS_REL, "[]") or "[]")
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def sessions_between(f, t):
+    return [x for x in load_sessions() if f <= x.get("date", "") <= t]
+
+
+def sessions_op(b):
+    ss = load_sessions()
+    if b.get("action") == "delete":
+        ss = [x for x in ss if x.get("id") != b.get("id")]
+    elif b.get("action") == "add":
+        date = str(b.get("date") or datetime.date.today().isoformat())
+        datetime.date.fromisoformat(date)
+        start = str(b.get("start", ""))
+        if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", start):
+            raise ValueError("start must be HH:MM")
+        minutes, dist = int(b.get("minutes", 0)), int(b.get("distractions", 0))
+        if not 1 <= minutes <= 600:
+            raise ValueError("minutes must be 1–600")
+        if not 0 <= dist <= 99:
+            raise ValueError("distractions must be 0–99")
+        mode = b.get("mode") if b.get("mode") in ("timer", "stopwatch", "manual") else "manual"
+        ss.append({"id": secrets.token_hex(6), "date": date, "start": start, "minutes": minutes,
+                   "label": str(b.get("label", "")).strip()[:24], "distractions": dist,
+                   "note": str(b.get("note", "")).strip()[:200], "mode": mode})
+    else:
+        raise ValueError("unknown action")
+    ss.sort(key=lambda x: (x.get("date", ""), x.get("start", "")))
+    write(SESS_REL, json.dumps(ss, indent=1, ensure_ascii=False))
+
+
+# ---------------- flashcards (Leitner) ----------------
+def parse_cards():
+    cards = []
+    for rel in md_files(A("flashcards")):
+        deck = os.path.basename(rel)[:-3]
+        for block in re.split(r"^## Q:\s*", read(rel), flags=re.M)[1:]:
+            parts = re.split(r"^A:\s*", block, maxsplit=1, flags=re.M)
+            if len(parts) < 2:
+                continue
+            q, a = parts[0].strip(), parts[1].strip()
+            cards.append({"id": hashlib.md5((deck + "|" + q).encode("utf-8")).hexdigest()[:10], "deck": deck, "q": q, "a": a})
+    return cards
+
+
+def load_progress():
+    try:
+        return json.loads(read(A("flashcards/_progress.json"), "{}") or "{}")
+    except Exception:
+        return {}
+
+
+def cards_with_progress():
+    prog, today = load_progress(), datetime.date.today().isoformat()
+    out = []
+    for c in parse_cards():
+        p = prog.get(c["id"], {})
+        c["box"] = p.get("box", 1)
+        c["due_now"] = p.get("due", "0000-00-00") <= today
+        out.append(c)
+    return out
+
+
+def grade_card(cid, result):
+    prog = load_progress()
+    p = prog.get(cid, {"box": 1, "seen": 0, "miss": 0})
+    if result == "knew":
+        p["box"] = min(5, p.get("box", 1) + 1)
+        days = max(1, INTERVAL[p["box"]])
+    else:
+        p["box"], p["miss"], days = 1, p.get("miss", 0) + 1, 1
+    p["seen"] = p.get("seen", 0) + 1
+    p["due"] = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+    prog[cid] = p
+    write(A("flashcards/_progress.json"), json.dumps(prog, indent=1))
+
+
+# ---------------- quizzes ----------------
+def parse_quiz(rel):
+    text = read(rel)
+    tm = re.search(r"^# (.+)$", text, re.M)
+    questions = []
+    for block in re.split(r"^## ", text, flags=re.M)[1:]:
+        q_lines, opts, exp = [], [], []
+        for ln in block.strip().splitlines():
+            m = re.match(r"^- \[( |x|X)\]\s*(.*)", ln)
+            if m:
+                opts.append({"t": m.group(2), "ok": m.group(1).lower() == "x"})
+            elif ln.startswith(">"):
+                exp.append(ln[1:].strip())
+            elif not opts:
+                q_lines.append(ln)
+        if opts:
+            questions.append({"q": "\n".join(q_lines).strip(), "opts": opts, "exp": " ".join(exp)})
+    return {"title": tm.group(1).strip() if tm else os.path.basename(rel), "questions": questions}
+
+
+def quiz_result(b):
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    missed = b.get("missed", [])
+    if not read(A("quizzes/_results.md")):
+        write(A("quizzes/_results.md"), "# Quiz results — app-written; Claude reads these at the Sunday review\n\n")
+    names = "; ".join(m["q"].splitlines()[0][:80] for m in missed) or "none"
+    append(A("quizzes/_results.md"), f"- {now} | {b.get('quiz')} | {b.get('score')}/{b.get('total')} | missed: {names}\n")
+    if missed:
+        rel = A("flashcards/quiz-misses.md")
+        cur = read(rel)
+        if not cur:
+            cur = "# Quiz misses — auto-added by the app\n\n"
+            write(rel, cur)
+        for m in missed:
+            q = re.sub(r"^\(missed \d+×\)\s*", "", re.sub(r"^Q\d+\.\s*", "", m["q"].strip()))
+            if "## Q: " + q in cur:
+                continue
+            block = f"## Q: {q}\nA: {m['a'].strip()}\n\n"
+            append(rel, block)
+            cur += block
+        track_wrong(b.get("quiz", ""), missed)
+
+
+def quiz_cert(rel):
+    base = os.path.basename(str(rel))[:-3] if str(rel).endswith(".md") else os.path.basename(str(rel))
+    base = re.sub(r"^wrong-", "", base)
+    base = re.sub(r"-set\d+$", "", base)
+    return base or "general"
+
+
+def track_wrong(rel, missed):
+    """Per-course wrong-answer bank: every question ever missed stays here as a replayable MCQ,
+    with a running miss count. Answering it right later does NOT remove it (his rule)."""
+    cert = quiz_cert(rel)
+    wrel = A(f"quizzes/wrong-{cert}.md")
+    cur = read(wrel) or f"# Wrong answers — {cert.upper()} (every question you've ever missed; practise until it's boring)\n\n"
+    for m in missed:
+        opts = m.get("opts") or []
+        if not opts:
+            continue
+        q = re.sub(r"^\(missed \d+×\)\s*", "", re.sub(r"^Q\d+\.\s*", "", m["q"].strip()))
+        lines = q.splitlines()
+        first, rest = lines[0].strip(), "\n".join(lines[1:]).strip()
+        hit = re.search(r"^## \(missed (\d+)×\) " + re.escape(first) + r"$", cur, re.M)
+        if hit:
+            cur = cur[:hit.start()] + f"## (missed {int(hit.group(1)) + 1}×) {first}" + cur[hit.end():]
+            continue
+        block = f"## (missed 1×) {first}\n" + (rest + "\n" if rest else "")
+        for o in opts:
+            block += f"- [{'x' if o.get('ok') else ' '}] {str(o.get('t', '')).strip()}\n"
+        if m.get("exp"):
+            block += f"> {str(m['exp']).strip()}\n"
+        cur += block + "\n"
+    write(wrel, cur)
+
+
+# ---------------- labs ----------------
+def scan_labs():
+    base = os.path.join(ROOT, "labs")
+    tracks = []
+    if not os.path.isdir(base):
+        return {"tracks": tracks}
+    for entry in sorted(os.listdir(base)):
+        tdir = os.path.join(base, entry)
+        if not os.path.isdir(tdir) or entry.startswith((".", "_")) or entry == "solutions":
+            continue
+        labs = []
+        for item in sorted(os.listdir(tdir)):
+            idir, rel = os.path.join(tdir, item), f"labs/{entry}/{item}"
+            if os.path.isdir(idir) and item != "solutions" and os.path.exists(os.path.join(idir, "README.md")):
+                labs.append({
+                    "name": item, "readme": f"{rel}/README.md",
+                    "findings": f"{rel}/FINDINGS.md" if os.path.exists(os.path.join(idir, "FINDINGS.md")) else None,
+                    "files": [f"{rel}/{x}" for x in sorted(os.listdir(idir))
+                              if x not in ("README.md", "FINDINGS.md") and os.path.isfile(os.path.join(idir, x))],
+                })
+            elif item.endswith(".md") and item.startswith("lab-"):
+                labs.append({"name": item[:-3], "readme": rel, "findings": None, "files": []})
+        if labs:
+            tracks.append({"track": entry, "labs": labs})
+    return {"tracks": tracks}
+
+
+# ---------------- HTTP ----------------
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _send(self, code, body, ctype="text/plain; charset=utf-8", cookie=None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, obj, cookie=None):
+        return self._send(200, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8", cookie)
+
+    def _token(self):
+        # Manual parse: browsers send ALL localhost cookies (from any port/project); one odd cookie
+        # must never break ours, so no strict SimpleCookie here.
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "dr_session" and v.strip():
+                return v.strip().strip('"')
+        return None
+
+    def _user(self):
+        tok = self._token()
+        if not tok:
+            return None
+        with LOCK:
+            s = SESSIONS.get(tok)
+            if not s or s["exp"] < time.time():
+                SESSIONS.pop(tok, None)
+                return None
+            s["exp"] = time.time() + SESSION_TTL
+            return s["user"]
+
+    @staticmethod
+    def _cookie(tok, max_age=SESSION_TTL):
+        return f"dr_session={tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
+
+    def do_GET(self):
+        try:
+            url = urllib.parse.urlparse(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            p = url.path
+            if p == "/":
+                return self._send(200, PAGE, "text/html; charset=utf-8")
+            if p == "/api/session":
+                u = self._user()
+                st = load_settings()
+                return self._json({"authed": bool(u), "user": u or "", "setup_needed": not auth_exists(),
+                                   "look": {"theme": st["theme"], "accent": st["accent"], "accent2": st["accent2"]}})
+            if not self._user():
+                return self._send(401, "sign in required")
+            if p == "/api/settings":
+                return self._json(load_settings())
+            if p == "/api/sync":
+                return self._json({"fp": fingerprint(), "server_time": datetime.datetime.now().isoformat(timespec="seconds")})
+            if p == "/api/schedule":
+                return self._json({"blocks": routine_blocks()})
+            if p == "/api/sessions":
+                f, t = q.get("from", ["0000-01-01"])[0], q.get("to", ["9999-12-31"])[0]
+                if not (re.match(r"^\d{4}-\d{2}-\d{2}$", f) and re.match(r"^\d{4}-\d{2}-\d{2}$", t)):
+                    return self._send(400, "dates must be YYYY-MM-DD")
+                return self._json(sessions_between(f, t))
+            if p == "/api/dashboard":
+                return self._json(dashboard())
+            if p == "/api/cards":
+                return self._json({"cards": cards_with_progress()})
+            if p == "/api/quizzes":
+                out = []
+                for r in sorted(md_files(A("quizzes")), key=lambda r: (not os.path.basename(r).startswith("wrong-"), r)):
+                    z = parse_quiz(r)
+                    out.append({"rel": r, "title": z["title"], "count": len(z["questions"])})
+                return self._json(out)
+            if p == "/api/quiz":
+                return self._json(parse_quiz(q.get("path", [""])[0]))
+            if p == "/api/labs":
+                return self._json(scan_labs())
+            if p == "/api/notes":
+                os.makedirs(os.path.join(ROOT, "notes"), exist_ok=True)
+                return self._json(md_files("notes"))
+            if p == "/api/file":
+                rel = q.get("path", [""])[0].replace("\\", "/")
+                if "/solutions/" in rel or rel.startswith(A("config")):
+                    return self._send(403, "locked in the app")
+                fp = safe(rel)
+                if not os.path.exists(fp):  # fresh install: friendly placeholder instead of an error
+                    return self._send(200, f"# 📄 {os.path.basename(rel)}\n\nThis file doesn't exist yet.\n\n"
+                                           f"Create `{rel}` next to the app folder (copy it from `starter/` in the repo) "
+                                           "and this page fills in automatically.\n")
+                with open(fp, encoding="utf-8", errors="replace") as f:
+                    return self._send(200, f.read())
+            return self._send(404, "not found")
+        except Exception as e:
+            return self._send(500, f"error: {e}")
+
+    def do_POST(self):
+        try:
+            origin = self.headers.get("Origin")
+            if origin and origin not in ALLOWED_ORIGINS:
+                return self._send(403, "bad origin")
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                return self._send(415, "json only")
+            b = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            p = self.path
+
+            if p == "/api/setup":
+                if auth_exists():
+                    return self._send(403, "account already exists")
+                user, pw = str(b.get("user", "")).strip(), str(b.get("password", ""))
+                if not re.match(r"^[A-Za-z0-9_.-]{3,32}$", user):
+                    return self._send(400, "Username: 3–32 letters, numbers, _ . -")
+                if len(pw) < 8:
+                    return self._send(400, "Password: at least 8 characters")
+                set_auth(user, pw)
+                return self._send(200, "ok", cookie=self._cookie(new_session(user)))
+            if p == "/api/login":
+                if locked_out():
+                    return self._send(429, "Too many attempts — wait a minute and try again")
+                user, pw = str(b.get("user", ""))[:40], str(b.get("password", ""))[:200]
+                if check_auth(user, pw):
+                    return self._send(200, "ok", cookie=self._cookie(new_session(user)))
+                with LOCK:
+                    FAILS.append(time.time())
+                time.sleep(0.8)
+                return self._send(401, "Wrong username or password")
+
+            user = self._user()
+            if not user:
+                return self._send(401, "sign in required")
+            if p == "/api/logout":
+                tok = self._token()
+                if tok:
+                    with LOCK:
+                        SESSIONS.pop(tok, None)
+                return self._send(200, "ok", cookie=self._cookie("", 0))
+            if p == "/api/password":
+                if not check_auth(user, str(b.get("old", ""))):
+                    time.sleep(0.8)
+                    return self._send(401, "Current password is wrong")
+                if len(str(b.get("new", ""))) < 8:
+                    return self._send(400, "New password: at least 8 characters")
+                set_auth(user, str(b["new"]))
+                return self._send(200, "ok")
+            if p == "/api/settings":
+                try:
+                    s = clean_settings(b)
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
+                write(A("config/settings.json"), json.dumps(s, indent=2, ensure_ascii=False))
+                return self._json(s)
+            if p == "/api/timer":
+                try:
+                    st = load_settings()
+                    st["timer"] = clean_timer(b)
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
+                write(A("config/settings.json"), json.dumps(st, indent=2, ensure_ascii=False))
+                return self._json(st["timer"])
+            if p == "/api/sessions":
+                try:
+                    sessions_op(b)
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
+                return self._send(200, "ok")
+            if p == "/api/save":
+                if not writable(b["path"]):
+                    return self._send(403, "only FINDINGS.md and notes/*.md are editable")
+                write(b["path"], b["content"])
+            elif p == "/api/card":
+                grade_card(b["id"], b["result"])
+            elif p == "/api/quiz-result":
+                quiz_result(b)
+            elif p == "/api/log":
+                add_log(b["line"])
+            elif p == "/api/inbox":
+                inbox_op(b)
+            elif p == "/api/focus":
+                add_focus(b["minutes"])
+            else:
+                return self._send(404, "not found")
+            return self._send(200, "ok")
+        except Exception as e:
+            return self._send(500, f"error: {e}")
+
+    def log_message(self, *a):
+        pass
+
+
+PAGE = r"""<!DOCTYPE html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Dream Routine</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌙</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+:root{--acc:#0a84ff;--acc2:#5e5ce6;--ok:#30d158;--bad:#ff453a;--warn:#ff9f0a;--r:12px}
+[data-theme=light]{--bg:#f5f5f7;--side:#ebebef;--card:#ffffff;--card2:#f0f0f3;--field:#ffffff;--segon:#ffffff;--line:rgba(0,0,0,.09);--line2:rgba(0,0,0,.17);--text:#1d1d1f;--mut:#6e6e73;--hover:rgba(0,0,0,.05);--shadow:0 1px 3px rgba(0,0,0,.06)}
+[data-theme=dark]{--bg:#1e1e1e;--side:#252527;--card:#2c2c2e;--card2:#3a3a3c;--field:#1c1c1e;--segon:#636366;--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.18);--text:#f5f5f7;--mut:#98989d;--hover:rgba(255,255,255,.06);--shadow:0 1px 3px rgba(0,0,0,.35)}
+*{box-sizing:border-box}html,body{height:100%}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-feature-settings:"cv11","ss01";letter-spacing:-.006em;font-size:14px;line-height:1.45;overflow:hidden;-webkit-font-smoothing:antialiased;transition:background .25s,color .25s}
+.aurora{display:none}
+.glass{background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
+#app{display:flex;height:100vh}
+#side{width:220px;min-width:220px;margin:0;border-radius:0;border:0;border-right:1px solid var(--line);box-shadow:none;background:var(--side);padding:14px 10px;display:flex;flex-direction:column;overflow-y:auto}
+.brand{font-weight:700;font-size:15px;padding:6px 10px 14px;color:var(--text);letter-spacing:-.1px}
+.nav{display:flex;align-items:center;gap:10px;padding:6px 10px;margin:1px 0;border-radius:7px;cursor:default;color:var(--text);font-size:13.5px;user-select:none}
+.nav:hover{background:var(--hover)}
+.nav.on{background:var(--acc);color:#fff}
+.nav .k{margin-left:auto;font-size:10.5px;opacity:.45}.nav.on .k{opacity:.8}
+.sidefoot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--mut)}
+.seg{display:flex;background:var(--card2);border-radius:8px;padding:2px;gap:2px}
+.seg button{flex:1;background:transparent;color:var(--text);padding:4px 6px;font-size:12px;font-weight:500;border-radius:6px;border:0}
+.seg button.on{background:var(--segon);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.seg button:hover{filter:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+#mainwrap{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+#top{display:flex;align-items:center;gap:16px;margin:0;border-radius:0;border:0;border-bottom:1px solid var(--line);box-shadow:none;background:var(--bg);padding:10px 28px;min-height:52px}
+#clock{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+#nowpill{font-size:13px;color:var(--mut);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#nowpill b{color:var(--text);font-weight:600}.sep{opacity:.4;margin:0 6px}
+#main{flex:1;overflow-y:auto;padding:24px 32px 48px}
+.view{animation:rise .2s ease-out}@keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.skeleton{height:140px;border-radius:var(--r);background:var(--card);opacity:.6}
+h1.page{font-size:24px;margin:0 0 4px;font-weight:700;letter-spacing:-.3px}.sub{color:var(--mut);margin-bottom:18px}
+h3{margin:0 0 10px;font-size:14.5px;font-weight:600}h4{margin:16px 0 6px;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.card{border-radius:var(--r);padding:16px 18px;margin-bottom:14px}
+.hero{border-radius:var(--r);padding:20px 24px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:20px}
+.hero h1{margin:4px 0 6px;font-size:26px;font-weight:700;letter-spacing:-.4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-bottom:16px}.grid .card{margin-bottom:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:1150px){.two{grid-template-columns:1fr}}
+.stat{display:flex;align-items:center;gap:12px}.emoji{font-size:21px;width:40px;height:40px;display:grid;place-items:center;border-radius:10px;background:var(--card2)}
+.strong{font-weight:600}.xl{font-size:22px;line-height:1.15;font-weight:700}
+.clickable{cursor:pointer;transition:background .15s,border-color .15s}.clickable:hover{border-color:var(--line2);background:var(--card2)}
+.ringwrap{position:relative;display:grid;place-items:center}.ringval{position:absolute;font-weight:700;font-size:15px}.ringval small{font-size:10px;opacity:.6;margin-left:1px}.ringval.big{font-size:22px}
+.ringbg{fill:none;stroke:var(--card2);stroke-width:6}.ringfg{transition:stroke-dashoffset .8s ease}
+.lbl{color:var(--mut);font-size:12.5px}.small{font-size:11.5px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.between{justify-content:space-between}.center{justify-content:center;text-align:center}
+button{background:var(--acc);color:#fff;border:0;border-radius:7px;padding:7px 14px;cursor:pointer;font-weight:500;font-size:13.5px;font-family:inherit;transition:filter .12s}
+button:hover{filter:brightness(1.08)}button:active{filter:brightness(.9)}
+button.ghost{background:var(--card2);color:var(--text);border:1px solid var(--line)}
+button.ok{background:var(--ok);color:#fff}button.bad{background:var(--bad);color:#fff}
+button.icon{background:transparent;padding:3px 6px;font-size:13px;border:0}
+button.chip{background:var(--card2);color:var(--text);border:1px solid var(--line);padding:4px 12px;font-size:12.5px;border-radius:20px}button.chip.on{background:var(--acc);color:#fff;border-color:transparent}
+button:disabled{cursor:default;opacity:.5;filter:none}
+input,select,textarea{background:var(--field);color:var(--text);border:1px solid var(--line2);border-radius:6px;padding:6px 9px;font:inherit;font-size:13.5px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent)}
+input[type=color]{padding:1px;width:40px;height:30px;cursor:pointer}
+.form{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}.form .wide{grid-column:span 2}.form .full{grid-column:1/-1}
+.tpl{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12px;background:var(--card2);border:1px solid var(--line);border-radius:7px;padding:9px;margin:12px 0;color:var(--text)}
+.logline{display:flex;gap:8px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}.logline:last-child{border:0}.logline .ltxt{flex:1}.pend{color:var(--warn)}.acts{white-space:nowrap}
+textarea{width:100%;min-height:340px;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55}textarea.tall{min-height:62vh}
+.doc{line-height:1.6}.doc pre,pre.code{background:var(--card2);padding:12px 14px;border-radius:8px;overflow-x:auto;font-size:12.5px;font-family:"SF Mono",Menlo,Consolas,monospace}
+.doc code{background:var(--card2);padding:1px 5px;border-radius:5px;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:.92em}
+.doc table{border-collapse:collapse;margin:10px 0;display:block;overflow-x:auto}.doc td,.doc th{border:1px solid var(--line);padding:6px 10px;vertical-align:top}.doc th{background:var(--card2)}.doc a{color:var(--acc)}
+.timer{font-size:52px;font-weight:300;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:1px;margin:4px 0;color:var(--text)}.timer.running{color:var(--acc)}
+.bar{height:5px;border-radius:5px;background:var(--card2);overflow:hidden;margin:6px 0 14px}.bar i{display:block;height:100%;background:var(--acc);transition:width .4s}
+.flip{perspective:1400px;max-width:740px;margin:16px auto;cursor:pointer}
+.flipin{position:relative;height:320px;transition:transform .6s cubic-bezier(.2,.8,.2,1);transform-style:preserve-3d}
+.flip.on .flipin{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:14px;padding:28px 34px;display:flex;flex-direction:column;justify-content:center;overflow:auto;font-size:16px;line-height:1.6}
+.face .tag{position:absolute;top:14px;left:20px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut)}
+.back{transform:rotateY(180deg);border-color:var(--acc)}
+.opts{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.opt{text-align:left;background:var(--card);color:var(--text);border:1px solid var(--line2);font-weight:400;padding:11px 14px;border-radius:9px}
+.opt:hover:not(:disabled){border-color:var(--acc);filter:none}.opt.right{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--card))}.opt.wrong{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card));animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.exp{margin:14px 0 10px;padding:11px 14px;border-left:3px solid var(--acc);background:var(--card2);border-radius:0 8px 8px 0;font-size:13.5px}
+.track{margin:20px 0 8px;text-transform:uppercase;letter-spacing:.07em;font-size:11.5px;color:var(--mut);font-weight:600}
+.mrow{display:grid;grid-template-columns:1fr 160px 40px;gap:8px;margin-bottom:8px}.rrow{display:grid;grid-template-columns:1fr 110px 140px 40px;gap:8px;margin-bottom:8px}
+.palette{display:flex;gap:8px}.sw{width:24px;height:24px;border-radius:50%;cursor:pointer;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line2);transition:transform .12s}.sw:hover{transform:scale(1.12)}
+.savebar{position:sticky;bottom:0;padding:12px 0;display:flex;gap:10px;align-items:center;background:var(--bg)}
+#toasts{position:fixed;right:20px;bottom:20px;z-index:50;display:flex;flex-direction:column;gap:8px}
+.toast{padding:10px 14px;border-radius:10px;background:var(--card);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.18);font-size:13px;animation:rise .2s;transition:.35s}.toast.out{opacity:0;transform:translateY(6px)}.toast.err{border-color:var(--bad)}
+#auth{height:100vh;display:grid;place-items:center;background:var(--bg)}
+.authcard{width:360px;border-radius:14px;padding:30px 28px;text-align:center}
+.appicon{width:68px;height:68px;margin:0 auto;border-radius:16px;display:grid;place-items:center;font-size:36px;background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 70%,#fff),var(--acc));box-shadow:0 6px 16px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.35)}.authcard h1{font-size:20px;margin:10px 0 4px;font-weight:700;letter-spacing:-.2px}.authcard form{display:flex;flex-direction:column;gap:9px;margin-top:18px}.authcard button{padding:9px}
+.err{color:var(--bad);font-size:12.5px;min-height:18px}
+.confetti{position:fixed;top:-12px;width:8px;height:12px;z-index:60;border-radius:2px;animation:fall linear forwards;pointer-events:none}@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+.pill{padding:6px 14px;border-radius:20px;font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
+.bigwrap{position:relative;width:300px;height:300px;margin:12px auto}.bigwrap svg{position:absolute;inset:0}
+.bigcenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:0 40px}
+.bigtime{font-size:60px;font-weight:200;font-variant-numeric:tabular-nums;letter-spacing:1px}
+.hitme{margin-top:8px;font-size:12px;font-weight:500;padding:7px 12px;border-radius:12px;line-height:1.4}
+#bigring{transition:stroke-dashoffset 1s linear}
+.stepper{display:grid;grid-template-columns:1fr auto 130px;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.stepper:last-child{border:0}
+.stepctl{display:flex;align-items:center;gap:10px}.stepctl b{min-width:44px;text-align:center;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}.stepctl button{width:30px;height:30px;padding:0;border-radius:50%;font-size:16px}
+.tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);margin:6px 0 14px}.tabs div{padding:9px 2px;cursor:pointer;color:var(--mut);font-weight:500}.tabs div.on{color:var(--text);border-bottom:2px solid var(--acc)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:210px;padding-top:18px}
+.barcol{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+.bar2{width:100%;max-width:34px;border-radius:4px 4px 2px 2px;background:var(--acc);transition:height .5s}
+.barval{font-size:11px;color:var(--mut);margin-bottom:4px;white-space:nowrap}.barlbl{font-size:11px;color:var(--mut);margin-top:6px;white-space:nowrap}
+.hbar{display:grid;grid-template-columns:120px 1fr 110px;gap:10px;align-items:center;margin:9px 0;font-size:13px}.track2{height:8px;background:var(--card2);border-radius:8px;overflow:hidden}.track2 i{display:block;height:100%;background:var(--acc)}
+.dayhdr{color:var(--text);font-weight:600;margin:18px 0 4px}.dayhdr:first-child{margin-top:0}
+.srow{display:grid;grid-template-columns:62px 1fr auto auto;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);font-size:13.5px}.srow:last-child{border:0}
+.tag2{font-size:11.5px;padding:2px 8px;border-radius:10px;background:var(--card2);border:1px solid var(--line);color:var(--mut)}
+.fab{position:fixed;right:36px;bottom:36px;width:52px;height:52px;border-radius:50%;font-size:26px;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.25);z-index:20}
+.appicon{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:linear-gradient(180deg,#5e5ce6,#0a84ff);margin-right:9px;vertical-align:-5px}
+.brand{display:flex;align-items:center}
+.sq{display:inline-grid;place-items:center;flex:none;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08)}
+.nav{gap:9px;padding:5px 8px}.nav .sq{margin-left:-1px}.navgap{height:12px}
+.emoji{display:none}
+.me{display:flex;align-items:center;gap:7px;color:var(--text);font-size:12.5px}
+.miniav{width:22px;height:22px;border-radius:50%;background:linear-gradient(180deg,#a1a1a6,#6e6e73);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:600}
+#ptitle{font-size:15px;font-weight:700;min-width:120px}
+#nowpill{text-align:center}
+#clock{font-size:13px;font-weight:600;color:var(--mut);min-width:80px;text-align:right}
+.lock{display:flex;flex-direction:column;align-items:center;gap:8px;width:300px;animation:rise .3s ease-out}
+.avatar{width:96px;height:96px;border-radius:50%;background:linear-gradient(180deg,#a1a1a6,#6e6e73);display:grid;place-items:center;box-shadow:0 6px 20px rgba(0,0,0,.25);margin-bottom:6px;overflow:hidden}
+.avatar svg{margin-top:16px}
+.lockname{font-size:21px;font-weight:600;letter-spacing:-.2px}
+.lockhint{font-size:12.5px;color:var(--mut);text-align:center;max-width:280px}
+.lockform{display:flex;flex-direction:column;gap:9px;width:100%;align-items:center;margin-top:12px}
+.pillin{width:250px;border-radius:20px;padding:8px 16px;text-align:center;background:var(--card2);border:1px solid var(--line)}
+.pwrow{position:relative;width:250px}.pwrow .pillin{width:100%;padding-right:42px}
+.go{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;padding:0;display:grid;place-items:center;background:var(--card);color:var(--text);border:1px solid var(--line2)}
+.pillbtn{width:250px;border-radius:20px;padding:8px 16px;margin-top:2px}
+.lockform .err{text-align:center;max-width:270px}
+::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:10px;border:3px solid transparent;background-clip:content-box}
+/* ---- macOS Sonoma vibrancy layer (Nov 9) ---- */
+[data-theme=dark]{--wall:radial-gradient(1100px 760px at 12% 8%,#4c3bd4 0%,transparent 62%),radial-gradient(1000px 700px at 88% 92%,#0f7fc4 0%,transparent 58%),radial-gradient(900px 620px at 62% 30%,#9b2fa8 0%,transparent 60%),radial-gradient(700px 500px at 30% 85%,#0e8f7a 0%,transparent 60%),#0b0d1c;--sidebg:rgba(30,28,48,.45);--mainbg:rgba(14,14,26,.30);--card:rgba(36,34,58,.55);--card2:rgba(80,78,110,.40);--hl:rgba(255,255,255,.10);--line:rgba(255,255,255,.10)}
+[data-theme=dark] .glass:not(#side):not(#top):not(.face){backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%)}
+[data-theme=light]{--wall:radial-gradient(1100px 760px at 12% 8%,#c7d2fe 0%,transparent 62%),radial-gradient(1000px 700px at 88% 92%,#bae6fd 0%,transparent 58%),radial-gradient(900px 620px at 62% 28%,#fbcfe8 0%,transparent 60%),#eef0f6;--sidebg:rgba(244,244,248,.50);--mainbg:rgba(250,250,252,.35);--card:rgba(255,255,255,.72);--card2:rgba(236,236,242,.70);--hl:rgba(255,255,255,.9)}
+[data-theme=light] .glass:not(#side):not(#top):not(.face){backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%)}
+body{background:var(--wall);background-attachment:fixed}
+#side{background:var(--sidebg)!important;backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%)}
+#mainwrap{background:var(--mainbg);backdrop-filter:blur(24px) saturate(140%);-webkit-backdrop-filter:blur(24px) saturate(140%)}
+#top{background:transparent}
+.glass{box-shadow:inset 0 1px 0 var(--hl),0 10px 28px rgba(0,0,0,.22),0 1px 3px rgba(0,0,0,.14)}
+[data-theme=light] .glass{box-shadow:inset 0 1px 0 var(--hl),0 8px 24px rgba(30,40,90,.08),0 1px 2px rgba(0,0,0,.05)}
+#side.glass,#top.glass{box-shadow:none}
+.card,.hero{border-radius:14px}
+.hero{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 26%,var(--card)) 0%,var(--card) 62%)!important}
+button{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 82%,#fff),var(--acc));box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.25)}
+button.ghost{background:var(--card2);box-shadow:inset 0 1px 0 var(--hl),0 1px 2px rgba(0,0,0,.12)}
+button.icon,.seg button{background:transparent;box-shadow:none}
+.seg button.on{background:var(--segon);box-shadow:0 1px 3px rgba(0,0,0,.28)}
+.nav.on{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 92%,#fff),var(--acc));box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.clickable:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 var(--hl),0 14px 32px rgba(0,0,0,.26)}
+.sq{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(0,0,0,.25)}
+#auth{background:transparent;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9vh 0 7vh;color:#fff}
+#auth[hidden]{display:none!important}
+.lkclock{text-align:center;animation:rise .4s ease-out;text-shadow:0 2px 18px rgba(0,0,0,.25)}
+.lkdate{font-size:22px;font-weight:600;letter-spacing:.2px;opacity:.92}
+.lktime{font-size:112px;font-weight:700;letter-spacing:-3px;line-height:1.02;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#fff,rgba(255,255,255,.72));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lkgreet{font-size:14px;opacity:.75;margin-top:6px}
+#auth .lock{color:#fff}
+#auth .avatar{width:84px;height:84px;background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 75%,#fff),var(--acc2));box-shadow:0 8px 28px rgba(0,0,0,.35),0 0 0 3px rgba(255,255,255,.18);font-size:34px;font-weight:600;color:#fff}
+#auth .lockname{font-size:19px;text-shadow:0 1px 8px rgba(0,0,0,.3)}
+#auth .lockhint{color:rgba(255,255,255,.7)}
+#auth .lockhint code{color:#fff}
+#auth .pillin{color:#fff}#auth .pillin::placeholder{color:rgba(255,255,255,.65)}
+#auth .go{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.3)}
+.shake{animation:shake .35s}@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+[data-theme=light] #auth,[data-theme=light] #auth .lock{color:#1d1d1f}
+[data-theme=light] .lktime{background:linear-gradient(180deg,#1d1d1f,rgba(29,29,31,.7));-webkit-background-clip:text;background-clip:text}
+[data-theme=light] #auth .lockhint{color:rgba(0,0,0,.55)}[data-theme=light] #auth .lockhint code{color:#1d1d1f}
+[data-theme=light] #auth .pillin{color:#1d1d1f}[data-theme=light] #auth .pillin::placeholder{color:rgba(0,0,0,.45)}
+[data-theme=light] #auth .go{background:rgba(0,0,0,.08);color:#1d1d1f;border-color:rgba(0,0,0,.12)}
+#app{position:relative;z-index:1}
+/* ---- hover-forward interactions on every page (Nov 25, his ask) ---- */
+.glass.card,.hero,details.sec,.mcard,.chip,.gapchip,.nav,.srow,.legend{transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s,border-color .22s,background .22s}
+.glass.card:not(:focus-within):hover,.hero:hover{transform:translateY(-3px);box-shadow:inset 0 1px 0 var(--hl),0 18px 40px rgba(0,0,0,.32),0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent);z-index:2;position:relative}
+.clickable,[data-go]{cursor:pointer;position:relative}
+.glass.card.clickable:hover,.glass.card[data-go]:hover,.hero[data-go]:hover{transform:translateY(-4px);box-shadow:0 22px 48px rgba(0,0,0,.38),0 0 0 2px color-mix(in srgb,var(--acc) 60%,transparent),0 0 28px color-mix(in srgb,var(--acc) 35%,transparent)}
+.clickable::after,[data-go]::after{content:"→";position:absolute;right:14px;bottom:10px;font-size:16px;font-weight:700;color:var(--acc);opacity:0;transform:translateX(-6px);transition:.22s}
+.clickable:hover::after,[data-go]:hover::after{opacity:1;transform:none}
+.glass.card:active,.hero:active,.chip:active{transform:translateY(-1px)!important}
+details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:none}
+.mcard:hover{transform:translateX(4px)!important}
+.chip:hover,.gapchip:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.nav:hover:not(.on){transform:translateX(5px)}
+.srow:hover{background:var(--hl);transform:translateX(4px)}
+.stat .sq,.stat .ringwrap,.stat .bigemo{transition:transform .25s}.glass.card:hover .sq,.glass.card:hover .ringwrap,.glass.card:hover .bigemo{transform:scale(1.08) rotate(-3deg)}
+@media (prefers-reduced-motion:reduce){.glass.card,.hero,details.sec,.mcard,.chip,.nav,.srow{transition:none!important;transform:none!important}}
+/* ---- rich reader / mistakes / notes / stats (Nov 25) ---- */
+.doctitle{font-size:20px;font-weight:700;margin:4px 0 10px}
+.doctools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 12px}.doctools .docsearch{flex:1;min-width:200px;max-width:380px;border-radius:20px;padding:8px 14px}
+.toc{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.toc .chip{font-size:12px;padding:5px 10px}
+details.sec{padding:0;margin-bottom:10px;overflow:hidden}details.sec>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 18px;font-weight:650;font-size:15px}
+details.sec>summary::-webkit-details-marker{display:none}details.sec>summary::after{content:"›";font-size:20px;color:var(--mut);transition:transform .2s;margin-left:6px}details.sec[open]>summary::after{transform:rotate(90deg)}
+details.sec>summary:hover{background:var(--hl)}details.sec>.doc{padding:2px 18px 16px;border-top:1px solid var(--line)}
+.sectitle{flex:1}.secmeta{font-size:11.5px;color:var(--mut);font-weight:500;white-space:nowrap}
+.intro{margin-bottom:10px}
+.doc table{font-size:13px}.doc td,.doc th{vertical-align:top}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:20px;white-space:nowrap}.badge.ok{background:rgba(48,209,88,.18);color:#30d158}.badge.bad{background:rgba(255,69,58,.18);color:#ff6961}
+.bigemo{font-size:30px;width:46px;height:46px;display:grid;place-items:center;border-radius:12px;background:var(--card2)}
+.mcard{margin-bottom:10px;border-left:4px solid var(--bad)}.mcard.closed{border-left-color:var(--ok);opacity:.92}
+.mhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12.5px;color:var(--mut)}.mhead .badge{margin-left:auto}.mctx{color:var(--text);font-weight:600}
+.mgap{font-size:14.5px;line-height:1.5;margin:8px 0 6px}
+.mcard details summary{cursor:pointer;color:var(--acc);font-size:13px;font-weight:600;margin-top:4px}.mfield{margin-top:8px;font-size:13.5px;line-height:1.5}.mfield b{display:block;font-size:12px;color:var(--mut);margin-bottom:2px}
+.gapbox .gaplist{display:flex;flex-direction:column;gap:6px;padding:4px 16px 14px}
+.gapchip{text-align:left;background:rgba(255,159,10,.12);border:1px solid rgba(255,159,10,.35);color:var(--text);box-shadow:none;border-radius:10px;padding:7px 11px;font-size:13px;font-weight:500}
+.gapchip:hover{background:rgba(255,159,10,.22)}
+.flash{animation:flash 2s}@keyframes flash{0%,60%{background:rgba(255,214,10,.35)}100%{background:transparent}}
+.donutrow{display:flex;gap:18px;align-items:center;flex-wrap:wrap}.donutrow svg{transform:rotate(0)}.legend{display:flex;align-items:center;gap:7px;font-size:13px;margin:5px 0}.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.emo{display:inline-block;margin-right:2px;font-style:normal;filter:saturate(1.15);transition:transform .2s}h1.page:hover .emo,h3:hover .emo{transform:scale(1.18) rotate(-6deg)}
+#drpop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(0,0,0,.35);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:rise .2s}
+#drpop[hidden]{display:none!important}
+.popcard{width:360px;border-radius:18px;padding:26px 24px 20px;text-align:center;background:var(--card);border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.popicon{font-size:40px;line-height:1;margin-bottom:8px}.poptitle{font-size:18px;font-weight:700;margin-bottom:6px}.popmsg{color:var(--mut);font-size:14px;line-height:1.45}
+.popbtns{display:flex;gap:10px;justify-content:center;margin-top:18px}.popbtns button{min-width:110px;padding:9px 14px;border-radius:10px}
+/* ---- sign-in button + wordmark (Nov 22) ---- */
+#auth .go,[data-theme=light] #auth .go{width:34px;height:34px;right:3px;border:0;color:#fff;background:linear-gradient(145deg,color-mix(in srgb,var(--acc) 70%,#fff),var(--acc) 55%,var(--acc2));box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent),0 4px 14px color-mix(in srgb,var(--acc) 55%,transparent);transition:transform .15s,box-shadow .15s}
+#auth .go:hover{transform:translateY(-50%) scale(1.1);box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 35%,transparent),0 6px 20px color-mix(in srgb,var(--acc) 70%,transparent)}
+#auth .go:disabled{opacity:.6}
+#auth .pwrow .pillin{padding-right:46px}
+.enterhint{font-size:11.5px;opacity:.6;letter-spacing:.3px;margin-top:2px}.enterhint kbd{font-family:inherit;font-size:10.5px;padding:1px 6px;border-radius:5px;border:1px solid currentColor;opacity:.9}
+.wordmark{display:flex;align-items:center;gap:12px;justify-content:center;margin-bottom:22px;animation:rise .5s ease-out}
+.wm-logo{position:relative;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(145deg,#7c6cff 0%,#5e5ce6 40%,#0a84ff 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 6px 22px rgba(94,92,230,.55)}
+.wm-logo::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.45),transparent 55%)}
+.wm-logo .star{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;box-shadow:0 0 6px #fff}
+.wm-text{font-size:26px;font-weight:300;letter-spacing:6px;text-transform:uppercase;background:linear-gradient(90deg,#fff 0%,#c9c2ff 45%,#8fd3ff 100%);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+.wm-text b{font-weight:700;letter-spacing:6px}
+[data-theme=light] .wm-text{background:linear-gradient(90deg,#1d1d1f 0%,#5e5ce6 55%,#0a84ff 100%);-webkit-background-clip:text;background-clip:text}
+.brand{gap:10px;padding:8px 10px 16px}
+.brand .wm-logo{width:28px;height:28px;border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 10px rgba(94,92,230,.45)}
+.brand .wm-text{font-size:13px;letter-spacing:2.6px}.brand .wm-text b{letter-spacing:2.6px}
+.pillin{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+[data-theme=light] .pillin{background:rgba(255,255,255,.62);border-color:rgba(0,0,0,.08)}
+.toast{backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+body::before{content:"";position:fixed;inset:-25%;background:var(--wall);z-index:0;pointer-events:none;animation:drift 45s ease-in-out infinite alternate;will-change:transform}
+@keyframes drift{0%{transform:translate(0,0) rotate(0deg) scale(1)}50%{transform:translate(4%,-3%) rotate(9deg) scale(1.08)}100%{transform:translate(-3%,4%) rotate(-7deg) scale(1.04)}}
+@media (prefers-reduced-motion:reduce){body::before{animation:none}}
+</style></head><body>
+<div id="auth" hidden></div>
+<div id="app" hidden>
+ <aside id="side" class="glass"><div class="brand"><span class="wm-logo"><svg viewBox="0 0 24 24" width="16" height="16" fill="#fff"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></span><span class="wm-text"><b>Dream</b> Routine</span></div><div id="navlist"></div>
+  <div class="sidefoot">
+   <div class="seg" id="themeseg"><button data-t="light">Light</button><button data-t="dark">Dark</button><button data-t="system">Auto</button></div>
+   <div id="sync"><span class="dot ok"></span>Synced <span id="synclbl"></span></div>
+   <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
+  </div></aside>
+ <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><div id="clock">--:--</div></header><main id="main"></main></div>
+</div>
+<div id="toasts"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md=t=>window.marked?marked.parse(t||''):'<pre>'+esc(t)+'</pre>';
+const mdi=t=>window.marked?marked.parseInline(t||''):esc(t);
+let S=null;
+const STATE={view:'today',editing:false,fp:null,lastSync:0,blocks:[],fired:{},loops:[]};
+const ICONS={
+ home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+ timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
+ chart:'<path d="M5 20V11M11 20V5M17 20v-8M3 20h18"/>',
+ cards:'<rect x="3" y="7" width="14" height="13" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v11"/>',
+ quiz:'<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.5 1.5L8 4.5M3.5 12l1.5 1.5L8 10.5M3.5 18l1.5 1.5L8 16.5"/>',
+ labs:'<path d="M9 3h6M10 3v6L4.6 18.4A1.7 1.7 0 0 0 6.1 21h11.8a1.7 1.7 0 0 0 1.5-2.6L14 9V3"/><path d="M7.5 15h9"/>',
+ target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+ notes:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+ cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+ compass:'<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+ money:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 10v4M18 10v4"/>',
+ book:'<path d="M4 19V5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h7"/>',
+ gear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/>',
+ check:'<path d="M5 12.5l4.2 4.2L19 7"/>',
+ trend:'<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+ repeat:'<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+ ruler:'<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
+ flame:'<path d="M12 22c4 0 7-3 7-7 0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8 0 4 3 7 7 7z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'};
+function ic(name,color,size){size=size||22;const g=Math.round(size*.64);
+  return `<span class="sq" style="background:${color};width:${size}px;height:${size}px;border-radius:${Math.round(size*.26)}px"><svg viewBox="0 0 24 24" width="${g}" height="${g}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]||''}</svg></span>`;}
+const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes','#ff453a',1],['notes','notes','Notes','#ff9500',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
+
+async function api(p,body){
+  const r=await fetch(p,body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  if(r.status===401&&!p.includes('/password')){showAuth('login');throw new Error('signed out');}
+  if(!r.ok)throw new Error(await r.text());
+  return (r.headers.get('content-type')||'').includes('json')?r.json():r.text();
+}
+function toast(msg,kind){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.classList.add('out'),2800);setTimeout(()=>t.remove(),3300);}
+function confetti(){const cols=[getComputedStyle(document.documentElement).getPropertyValue('--acc'),getComputedStyle(document.documentElement).getPropertyValue('--acc2'),'#34d399','#fbbf24','#f472b6'];
+  for(let i=0;i<90;i++){const c=document.createElement('div');c.className='confetti';c.style.left=Math.random()*100+'vw';c.style.background=cols[i%cols.length];c.style.animationDuration=(1.8+Math.random()*1.8)+'s';c.style.animationDelay=(Math.random()*.4)+'s';document.body.appendChild(c);setTimeout(()=>c.remove(),4200);}}
+/* notify (Nov 23, his ask): popup in the app that stays until dismissed + Windows desktop notification that stays until clicked.
+   opts: {title, icon, action:{label, fn}} */
+function notify(msg,opts){opts=opts||{};const title=opts.title||'Dream Routine';
+  toast('🔔 '+msg);showPopup(title,msg,opts);
+  if(S&&S.notifications!==false&&'Notification' in window&&Notification.permission==='granted'){
+    try{const n=new Notification(title,{body:msg,requireInteraction:true,tag:'dr-'+title,renotify:true,silent:false});
+      n.onclick=()=>{try{window.focus();}catch(e){}n.close();};}catch(e){}}}
+function showPopup(title,msg,opts){
+  let box=$('#drpop');if(!box){box=document.createElement('div');box.id='drpop';document.body.appendChild(box);}
+  box.innerHTML=`<div class="popcard glass"><div class="popicon">${opts.icon||'🔔'}</div><div class="poptitle">${esc(title)}</div><div class="popmsg">${esc(msg)}</div>
+    <div class="popbtns">${opts.action?`<button id="popGo">${esc(opts.action.label)}</button>`:''}<button class="ghost" id="popOk">${opts.action?'Later':'OK'}</button></div></div>`;
+  box.hidden=false;const close=()=>{box.hidden=true;};
+  $('#popOk').onclick=close;if(opts.action)$('#popGo').onclick=()=>{close();opts.action.fn();};
+  try{window.focus();}catch(e){}}
+function askNotifyPermission(){if('Notification' in window&&Notification.permission==='default'){try{Notification.requestPermission();}catch(e){}}}
+function ring(p,color,size){size=size||64;const r=size/2-6,c=2*Math.PI*r;p=Math.max(0,Math.min(1,p||0));
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" class="ringbg"/><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-p)}" transform="rotate(-90 ${size/2} ${size/2})" class="ringfg"/></svg>`;}
+function links(el){el.querySelectorAll('a').forEach(a=>a.target='_blank');}
+const fmt=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const toMin=t=>{const [h,m]=t.split(':').map(Number);return h*60+m;};
+
+/* ---------- theme ---------- */
+function applyTheme(s){s=s||S;const th=s.theme==='system'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):s.theme;
+  const de=document.documentElement;de.dataset.theme=th;de.style.setProperty('--acc',s.accent);de.style.setProperty('--acc2',s.accent2);
+  document.querySelectorAll('#themeseg button').forEach(b=>b.classList.toggle('on',b.dataset.t===s.theme));
+  try{localStorage.setItem('dr_look',JSON.stringify({theme:s.theme,accent:s.accent,accent2:s.accent2}));}catch(e){}}
+try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
+
+/* ---------- auth ---------- */
+function showAuth(mode){
+  STATE.loops.forEach(clearInterval);STATE.loops=[];
+  $('#app').hidden=true;const a=$('#auth');a.hidden=false;const setup=mode==='setup';
+  let nm='';try{nm=localStorage.getItem('dr_name')||'';}catch(e){}
+  const hr=new Date().getHours(),greet=hr<5?'Late night, still going':hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
+  a.innerHTML=`<div class="lkclock"><div class="wordmark"><span class="wm-logo"><svg viewBox="0 0 24 24" width="24" height="24" fill="#fff"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><i class="star" style="top:9px;right:10px"></i><i class="star" style="bottom:11px;right:8px;width:2px;height:2px"></i></span><span class="wm-text"><b>Dream</b> Routine</span></div><div class="lkdate" id="lkdate"></div><div class="lktime" id="lktime"></div>
+   <div class="lkgreet">${greet}${nm?', '+esc(nm):''} · one focused block beats a perfect plan</div></div>
+   <div class="lock">
+   <div class="avatar">${nm?esc(nm[0].toUpperCase()):'<svg viewBox="0 0 24 24" width="46" height="46" fill="#fff"><circle cx="12" cy="8.5" r="4.2"/><path d="M3.8 21c.9-4.4 4.3-6.6 8.2-6.6s7.3 2.2 8.2 6.6z"/></svg>'}</div>
+   <div class="lockname">${setup?'Create your account':(nm?esc(nm):'Dream Routine')}</div>
+   <div class="lockhint">${setup?'First run — stored as a salted hash on this PC only.':'Enter your username and password'}</div>
+   <form id="af" class="lockform">
+    <input id="au" class="pillin" placeholder="Username" value="${setup?'admin':''}" autocomplete="username" required>
+    <div class="pwrow"><input id="ap" class="pillin" type="password" placeholder="${setup?'New password (8+ characters)':'Password'}" autocomplete="${setup?'new-password':'current-password'}" required>
+     ${setup?'':'<button type="submit" id="abtn" class="go" aria-label="Sign in" title="Sign in"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>'}</div>
+    ${setup?'<input id="ap2" class="pillin" type="password" placeholder="Confirm password" autocomplete="new-password" required><button type="submit" id="abtn" class="pillbtn">Create account</button>':''}
+    ${setup?'':'<div class="enterhint">Press <kbd>Enter ↵</kbd> or tap the arrow to sign in</div>'}
+    <div id="aerr" class="err"></div></form>
+   ${setup?'':'<div class="lockhint small">Forgot it? Delete <code>Dream App/config/auth.json</code> and reopen the app.</div>'}</div>`;
+  $('#af').onsubmit=async e=>{e.preventDefault();if(window._authBusy)return;const u=$('#au').value.trim(),p=$('#ap').value;
+    if(setup){if(p.length<8)return void($('#aerr').textContent='Use at least 8 characters.');if(p!==$('#ap2').value)return void($('#aerr').textContent='Passwords do not match.');}
+    $('#abtn').disabled=true;window._authBusy=true;
+    let r;try{r=await fetch(setup?'/api/setup':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u,password:p})});}
+    finally{window._authBusy=false;if($('#abtn'))$('#abtn').disabled=false;}
+    if(r.ok){const chk=await (await fetch('/api/session')).json();
+      if(!chk.authed){$('#aerr').textContent='Password accepted, but the browser did not keep the session cookie. Tell Claude: "cookie blocked".';return;}
+      return boot();}
+    if(setup&&r.status===403){
+      const lr=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u,password:p})});
+      if(lr.ok)return boot();
+      showAuth('login');$('#au').value=u;$('#aerr').textContent='An account already exists — sign in with its password.';$('#ap').focus();return;}
+    $('#aerr').textContent=await r.text();$('#ap').value='';$('#ap').focus();
+    const lf=$('#af');lf.classList.remove('shake');void lf.offsetWidth;lf.classList.add('shake');};
+  const tick=()=>{const d=new Date(),t=$('#lktime'),dt=$('#lkdate');if(!t)return;
+    t.textContent=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true}).replace(/\s?[AP]M/i,'');
+    dt.textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});};
+  tick();STATE.loops.push(setInterval(tick,1000));
+  setTimeout(()=>{const f=$(setup?'#ap':'#au');if(f)f.focus();},60);
+}
+async function boot(){
+  const s=await (await fetch('/api/session')).json();
+  if(s.look)applyTheme(s.look);
+  if(s.setup_needed)return showAuth('setup');
+  if(!s.authed)return showAuth('login');
+  $('#auth').hidden=true;$('#app').hidden=false;$('#who').textContent=s.user;$('#whoav').textContent=(s.user||'?')[0].toUpperCase();
+  S=await api('/api/settings');applyTheme();try{localStorage.setItem('dr_name',S.name||'');}catch(e){}
+  askNotifyPermission();
+  STATE.blocks=(await api('/api/schedule')).blocks;
+  document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
+  $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
+  nav();await go(STATE.view);startLoops();
+  if(S.notifications&&'Notification' in window&&Notification.permission==='default')toast('Tip: Settings → enable desktop notifications for schedule alerts');
+}
+
+/* ---------- sync + schedule loop ---------- */
+function startLoops(){STATE.loops.forEach(clearInterval);STATE.loops=[setInterval(tick,(S.refresh_seconds||10)*1000),setInterval(clock,1000)];tick();clock();}
+async function tick(){
+  try{const r=await api('/api/sync');STATE.lastSync=Date.now();
+    if(STATE.fp&&r.fp!==STATE.fp){
+      const prevRefresh=S.refresh_seconds;S=await api('/api/settings');applyTheme();STATE.blocks=(await api('/api/schedule')).blocks;
+      if(S.refresh_seconds!==prevRefresh){STATE.fp=r.fp;return startLoops();}
+      toast('↻ Synced latest changes');if(!STATE.editing)go(STATE.view,true);}
+    STATE.fp=r.fp;$('#sync').innerHTML='<span class="dot ok"></span>Synced <span id="synclbl">just now</span>';
+  }catch(e){if(e.message!=='signed out')$('#sync').innerHTML='<span class="dot bad"></span>Offline — retrying';}
+  checkSchedule();
+}
+const DAYS=['sun','mon','tue','wed','thu','fri','sat'];
+function dayMatch(spec,d){spec=(spec||'daily').toLowerCase();if(spec==='daily')return true;if(spec==='weekdays')return d>=1&&d<=5;if(spec==='weekends')return d===0||d===6;return spec.split(',').map(x=>x.trim()).includes(DAYS[d]);}
+function short(l){l=l.replace(/\s+/g,' ').trim();const i=l.search(/[.(:]| — /);return (i>10?l.slice(0,i):l).slice(0,64).trim();}
+function scheduleNow(){
+  const now=new Date(),d=now.getDay(),mins=now.getHours()*60+now.getMinutes(),items=[];
+  if(d>=1&&d<=5)STATE.blocks.forEach(b=>items.push({start:toMin(b.start),end:toMin(b.end),label:short(b.label),p:b.p,kind:'block'}));
+  (S.reminders||[]).forEach(r=>{if(dayMatch(r.days,d))items.push({start:toMin(r.time),end:toMin(r.time)+1,label:r.label,kind:'reminder'});});
+  items.sort((a,b)=>a.start-b.start);
+  return {cur:items.find(i=>i.kind==='block'&&i.start<=mins&&mins<i.end),next:items.find(i=>i.start>mins),items,mins};
+}
+function clock(){
+  const n=new Date();$('#clock').textContent=n.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  if(!S)return;timerTick();const sc=scheduleNow();
+  $('#nowpill').innerHTML=(sc.cur?`<b>Now</b> ${esc(sc.cur.label)}${sc.cur.p?' <span class="lbl">('+esc(sc.cur.p)+')</span>':''}`:'<b>Free time</b>')+(sc.next?`<span class="sep">·</span><b>Next</b> ${esc(sc.next.label)} at ${fmt(sc.next.start)}`:'');
+  const sl=$('#synclbl');if(sl&&STATE.lastSync){const s=Math.round((Date.now()-STATE.lastSync)/1000);sl.textContent=s<2?'just now':s+'s ago';}
+}
+function checkSchedule(){
+  if(!S)return;const sc=scheduleNow(),key0=new Date().toDateString();
+  sc.items.forEach(i=>{if(i.start===sc.mins){const k=key0+'|'+i.start+'|'+i.label;if(!STATE.fired[k]){STATE.fired[k]=1;beep();notify((i.kind==='block'?'Starting now: ':'Reminder: ')+i.label,{title:i.kind==='block'?'Next on your schedule':'Reminder',icon:i.kind==='block'?'📅':'⏰'});}}});
+}
+
+/* ---------- navigation ---------- */
+function nav(){const s=$('#navlist');s.innerHTML='';let g=0;NAV.forEach(([k,icon,label,col,grp],i)=>{
+  if(grp!==g){g=grp;const sp=document.createElement('div');sp.className='navgap';s.appendChild(sp);}
+  const a=document.createElement('div');a.className='nav'+(k===STATE.view?' on':'');a.title=i<9?'Alt+'+(i+1):'';a.innerHTML=ic(icon,col,22)+'<span>'+label+'</span>';a.onclick=()=>go(k);s.appendChild(a);});
+  const cur=NAV.find(n=>n[0]===STATE.view);const pt=$('#ptitle');if(pt)pt.textContent=cur?cur[2]:'';}
+function globalKeys(e){if(e.altKey&&/^[1-9]$/.test(e.key)){e.preventDefault();go(NAV[+e.key-1][0]);}}
+async function go(k,silent){
+  const m=$('#main');const top=m.scrollTop;
+  if(!silent){STATE.view=k;STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
+  try{
+    if(k==='today')await vToday(m);else if(k==='cards')await vCards(m);else if(k==='quiz')await vQuiz(m);
+    else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);
+    else if(k==='focus')await vFocus(m);else if(k==='stats')await vStats(m);else if(k==='notes')await vNotes(m);else if(k==='settings')await vSettings(m);else if(k.startsWith('doc:'))await vDoc(m,k.slice(4));
+    if(silent)m.scrollTop=top;
+  }catch(e){if(e.message!=='signed out')m.innerHTML='<div class="glass card">Error: '+esc(e.message)+'</div>';}
+}
+/* ---------- emoji decorator (Nov 23, his ask: "more emoji all over") ----------
+   Adds an emoji in front of every page title, card heading and doc heading, by keyword. Purely visual. */
+const EMO=[['log today','📒'],['all sessions','🏆'],["today's sessions",'🎯'],['add a session','➕'],['by label','🏷️'],['when you focus','🕒'],['statistic','📊'],
+ ['focus','⏱️'],['today','☀️'],['log','📒'],['flashcard','🃏'],['quiz','🧠'],['wrong','❌'],['missed','❌'],['findings','🔍'],['lab','🧪'],
+ ['mistake','🚩'],['notes','📝'],['note','📝'],['routine','📅'],['schedule','🗓️'],['plan','🧭'],['money','💰'],['budget','💰'],['salary','💸'],['saving','🏦'],
+ ['study protocol','📘'],['study','📚'],['settings','⚙️'],['appearance','🎨'],['profile','👤'],['security','🔒'],['milestone','🏁'],['countdown','⏳'],
+ ['reminder','⏰'],['sync','🔄'],['target','🎯'],['goal','🎯'],['streak','🔥'],['week','📆'],['month','🗓️'],['quarter','🗓️'],['exam','🎓'],['cert','🎓'],
+ ['inbox','📥'],['az-700','🌐'],['az-400','🚀'],['cka','☸️'],['kubernetes','☸️'],['network','🌐'],['dsa','💻'],['c++','💻'],['english','🗣️'],
+ ['read','📖'],['gym','💪'],['workout','💪'],['health','❤️'],['sleep','😴'],['win','🏅'],['fix','🔧'],['review','🔎'],['score','📈'],['progress','📈'],
+ ['priority','⭐'],['rule','📌'],['tip','💡'],['why','💡'],['risk','⚠️'],['warning','⚠️'],['done','✅'],['habit','🔁'],['backlog','🗃️'],['roadmap','🗺️'],['career','🧗'],
+ ['emergency','🛟'],['invest','📈'],['scroll','📵'],['anime','🎌'],['break','☕'],['morning','🌅'],['evening','🌙'],['weekend','🎉'],['history','📜']];
+const HASEMO=/^\s*(\p{Extended_Pictographic}|[‹›←-⇿⌀-⏿■-➿⬀-⯿＋−])/u;
+function emoFor(t){t=(t||'').toLowerCase();for(const [k,e] of EMO)if(t.includes(k))return e;return '';}
+function decorate(root){
+  (root||document).querySelectorAll('h1.page,h2,h3,h4,#ptitle').forEach(h=>{
+    if(h.dataset.emo===h.textContent)return;const txt=h.textContent;
+    if(HASEMO.test(txt)){h.dataset.emo=txt;return;}
+    const e=emoFor(txt)||(h.matches('h1.page,#ptitle')?'✨':h.closest('.doc')?'🔸':'🔹');
+    if(e){const s=document.createElement('span');s.className='emo';s.textContent=e+' ';h.prepend(s);}
+    h.dataset.emo=h.textContent;});
+  (root||document).querySelectorAll('button').forEach(b=>{
+    if(b.dataset.emo||b.children.length||!b.textContent.trim()||HASEMO.test(b.textContent)||b.closest('.seg,.stepctl,.palette'))return;
+    const e=emoFor2(b.textContent);if(e)b.textContent=e+' '+b.textContent.trim();b.dataset.emo='1';});}
+const BEMO=[['sign out','🚪'],['save','💾'],['open timer','⏱️'],['submit','📤'],['check','✔️'],['reset','🔄'],['flip','🔄'],['next','➡️'],['prev','⬅️'],['back','⬅️'],
+ ['shuffle','🔀'],['edit','✏️'],['delete','🗑️'],['remove','🗑️'],['add','➕'],['new','➕'],['log','📒'],['retry','🔁'],['again','🔁'],['change password','🔑'],['enable','🔔'],['test','🧪'],['export','📤'],['import','📥'],['close','✖️'],['finish','🏁'],['start','▶️'],['done','✅']];
+function emoFor2(t){t=(t||'').toLowerCase();for(const [k,e] of BEMO)if(t.includes(k))return e;return '';}
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(!g||e.target.closest('button,a,input,select,textarea,summary'))return;go(g.dataset.go);});
+new MutationObserver(()=>{clearTimeout(window._emoT);window._emoT=setTimeout(()=>decorate(document.getElementById('app')),30);})
+  .observe(document.documentElement,{childList:true,subtree:true});
+/* ---------- rich reader (Nov 25, his ask): short, scannable, collapsible, emoji, PDF for full details ---------- */
+STATE.open=STATE.open||{};
+function printDoc(title,html){const f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
+  const d=f.contentDocument;d.open();d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:"Segoe UI",Arial,sans-serif;font-size:12px;color:#111;margin:22px;line-height:1.45}table{border-collapse:collapse;width:100%;margin:8px 0;page-break-inside:auto}tr{page-break-inside:avoid}td,th{border:1px solid #bbb;padding:4px 6px;vertical-align:top;text-align:left}th{background:#eee}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-top:18px}h3{font-size:13px}code{background:#f2f2f2;padding:0 3px;border-radius:3px}del{color:#888}.badge{font-weight:600}</style></head><body><h1>${esc(title)}</h1><div style="color:#666;margin-bottom:12px">Dream Routine · printed ${new Date().toLocaleString()}</div>${html}</body></html>`);d.close();
+  setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Print failed: '+e.message,'err');}setTimeout(()=>f.remove(),3000);},350);}
+function badgeCells(root){root.querySelectorAll('td').forEach(td=>{const t=td.textContent.trim().toLowerCase();
+  if(/^closed\b/.test(t))td.insertAdjacentHTML('afterbegin','<span class="badge ok">✅ Closed</span> ');
+  else if(/^open\b/.test(t)&&t.length<40)td.innerHTML='<span class="badge bad">🔴 Open</span>'+td.innerHTML.replace(/^\s*open\b/i,'');
+  else if(/^(done|yes|✓)\b/.test(t))td.insertAdjacentHTML('afterbegin','✅ ');
+  else if(/^(no|missed|✗)\b/.test(t))td.insertAdjacentHTML('afterbegin','❌ ');});}
+function sectionize(html){const tmp=document.createElement('div');tmp.innerHTML=html;let title='';const secs=[];let cur={title:'',nodes:[]};
+  [...tmp.childNodes].forEach(n=>{if(n.nodeType===1&&n.tagName==='H1'&&!title&&!secs.length&&!cur.nodes.length){title=n.textContent;return;}
+    if(n.nodeType===1&&(n.tagName==='H2'||(n.tagName==='H1'))){if(cur.title||cur.nodes.some(x=>x.nodeType===1||x.textContent.trim()))secs.push(cur);cur={title:n.textContent,nodes:[]};}else cur.nodes.push(n);});
+  secs.push(cur);return {title,secs:secs.filter(s=>s.title||s.nodes.some(x=>x.nodeType===1||x.textContent.trim()))};}
+function richDoc(host,text,key,pdfTitle){
+  const html=md(text),{title,secs}=sectionize(html),open=STATE.open[key]||(STATE.open[key]=new Set(['0']));
+  const emo=t=>HASEMO.test(t)?'':(emoFor(t)||'📌')+' ';
+  host.innerHTML=`${title?`<div class="doctitle">${esc(title)}</div>`:''}
+   <div class="doctools"><input class="docsearch" placeholder="🔍 Search this page…"><button class="ghost" data-x="open">📂 Expand all</button><button class="ghost" data-x="close">📁 Collapse all</button><button class="ghost" data-x="pdf">📄 Full details (PDF)</button></div>
+   ${secs.length>2?`<div class="toc">${secs.map((s,i)=>s.title?`<button class="chip" data-jump="${i}">${emo(s.title)}${esc(s.title.length>38?s.title.slice(0,36)+'…':s.title)}</button>`:'').join('')}</div>`:''}
+   <div class="secs">${secs.map((s,i)=>{const w=document.createElement('div');s.nodes.forEach(n=>w.appendChild(n));const rows=w.querySelectorAll('tr').length,lis=w.querySelectorAll('li').length;
+     const meta=rows?`${Math.max(0,rows-1)} rows`:lis?`${lis} points`:'';
+     return s.title?`<details class="glass card sec" data-i="${i}" ${open.has(String(i))?'open':''}><summary><span class="sectitle">${emo(s.title)}${esc(s.title)}</span>${meta?`<span class="secmeta">${meta}</span>`:''}</summary><div class="doc">${w.innerHTML}</div></details>`
+       :`<div class="glass card doc intro">${w.innerHTML}</div>`;}).join('')}</div>`;
+  badgeCells(host);links(host);
+  host.querySelectorAll('details.sec').forEach(d=>d.ontoggle=()=>{d.open?open.add(d.dataset.i):open.delete(d.dataset.i);});
+  host.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{const d=host.querySelector(`details.sec[data-i="${b.dataset.jump}"]`);if(d){d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'});}});
+  host.querySelector('[data-x="open"]').onclick=()=>host.querySelectorAll('details.sec').forEach(d=>d.open=true);
+  host.querySelector('[data-x="close"]').onclick=()=>host.querySelectorAll('details.sec').forEach(d=>d.open=false);
+  host.querySelector('[data-x="pdf"]').onclick=()=>printDoc(pdfTitle||title||key,html);
+  const q=host.querySelector('.docsearch');q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
+  q.oninput=()=>{const v=q.value.trim().toLowerCase();host.querySelectorAll('.secs>*').forEach(el=>{const hit=!v||el.textContent.toLowerCase().includes(v);el.style.display=hit?'':'none';if(v&&hit&&el.tagName==='DETAILS')el.open=true;});};}
+async function vDoc(m,rel,title){const t=await api('/api/file?path='+encodeURIComponent(rel));
+  m.innerHTML=`<div class="view">${title?'<h1 class="page">'+esc(title)+'</h1>':''}<div class="sub">📁 ${esc(rel)}</div><div id="rd"></div></div>`;
+  richDoc($('#rd'),t,rel,title||rel.replace(/^.*\//,'').replace(/\.md$/,''));}
+
+/* ---------- Mistakes as cards ---------- */
+STATE.mf=STATE.mf||'open';
+async function vMistakes(m){const rel='labs/MISTAKES.md',t=await api('/api/file?path='+encodeURIComponent(rel));
+  const toks=window.marked?marked.lexer(t):[];let sec='',cards=[];
+  toks.forEach(k=>{if(k.type==='heading'&&k.depth<=3)sec=k.text;
+    if(k.type==='table'){const tx=x=>typeof x==='string'?x:(x&&x.text)||'';const H=k.header.map(h=>tx(h).toLowerCase());
+      if(!H.some(h=>h.includes('status')))return;(k.rows||k.cells||[]).forEach(r=>{const c=r.map(tx);const g=n=>{const i=H.findIndex(h=>h.includes(n));return i<0?'':c[i];};
+        const status=g('status');cards.push({sec,date:c[0],ctx:c[1]||'',gap:c[2]||'',rest:H.map((h,i)=>[tx(k.header[i]),c[i]]).slice(3).filter(([h])=>!/status/i.test(h)),status,closed:/^\s*\**\s*closed/i.test(status)});});}});
+  const nOpen=cards.filter(c=>!c.closed).length,nClosed=cards.length-nOpen;
+  const show=cards.filter(c=>STATE.mf==='all'||(STATE.mf==='open'?!c.closed:c.closed)).reverse();
+  const short=s=>s.replace(/^.*?—\s*/,'');
+  m.innerHTML=`<div class="view"><h1 class="page">Mistakes</h1><div class="sub">🧠 Every gap you hit, until a later lab or quiz proves it fixed. Newest first.</div>
+   <div class="grid"><div class="glass card stat"><div class="bigemo">🔴</div><div><div class="lbl">Open</div><div class="strong xl">${nOpen}</div></div></div>
+    <div class="glass card stat"><div class="bigemo">✅</div><div><div class="lbl">Closed (proven fixed)</div><div class="strong xl">${nClosed}</div></div></div>
+    <div class="glass card stat"><div class="bigemo">📈</div><div><div class="lbl">Fix rate</div><div class="strong xl">${cards.length?Math.round(100*nClosed/cards.length):0}%</div></div></div></div>
+   <div class="doctools"><div class="seg" style="width:300px">${[['open','🔴 Open'],['closed','✅ Closed'],['all','📋 All']].map(([k,l])=>`<button data-mf="${k}" class="${STATE.mf===k?'on':''}">${l}</button>`).join('')}</div>
+    <input class="docsearch" id="msq" placeholder="🔍 Search mistakes…"><button class="ghost" id="mfull">📖 Full file</button><button class="ghost" id="mpdf">📄 PDF</button></div>
+   <div id="mlist">${show.map(c=>`<div class="glass card mcard ${c.closed?'closed':'open'}">
+     <div class="mhead"><span class="mdate">📅 ${mdi(c.date)}</span><span class="tag2">${c.sec.includes('Workflow')||c.sec.startsWith('B')?'⚙️ Workflow':'🧩 Knowledge'}</span><span class="mctx">🧪 ${mdi(c.ctx)}</span>${c.closed?'<span class="badge ok">✅ Closed</span>':'<span class="badge bad">🔴 Open</span>'}</div>
+     <div class="mgap">❗ ${mdi(c.gap)}</div>
+     <details><summary>🔧 Fix &amp; re-test</summary>${c.rest.map(([h,v])=>`<div class="mfield"><b>${/fix/i.test(h)?'🔧':/test/i.test(h)?'🧪':'📌'} ${esc(h)}</b><div>${mdi(v)}</div></div>`).join('')}${c.status?`<div class="mfield"><b>🏁 Status</b><div>${mdi(c.status)}</div></div>`:''}</details></div>`).join('')||'<div class="glass card lbl">🎉 Nothing here.</div>'}</div>
+   <div id="mdoc"></div></div>`;
+  m.querySelectorAll('[data-mf]').forEach(b=>b.onclick=()=>{STATE.mf=b.dataset.mf;vMistakes(m);});
+  const q=$('#msq');q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
+  q.oninput=()=>{const v=q.value.toLowerCase();m.querySelectorAll('.mcard').forEach(e=>e.style.display=!v||e.textContent.toLowerCase().includes(v)?'':'none');};
+  $('#mfull').onclick=()=>{const d=$('#mdoc');if(d.innerHTML){d.innerHTML='';return;}richDoc(d,t,rel,'Mistakes');d.scrollIntoView({behavior:'smooth'});};
+  $('#mpdf').onclick=()=>printDoc('Mistakes — hands-on gap tracker',md(t));}
+
+/* ---------- focus engine (Engross-style timer + stopwatch) ---------- */
+const pad=n=>String(n).padStart(2,'0');
+const ld=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const hhmm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
+const mmss=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+pad(m):pad(m))+':'+pad(x);};
+const fmtMin=m=>{m=Math.round(m);return m>=60?Math.floor(m/60)+'h'+(m%60?' '+(m%60)+'m':''):m+'m';};
+let T={phase:'idle',running:false,endAt:0,left:0,session:1,distractions:0,startClock:'',startDate:'',label:'',note:'',mode:'timer',swStart:0,swAcc:0};
+try{Object.assign(T,JSON.parse(localStorage.getItem('dr_timer')||'{}'));}catch(e){}
+function tsave(){try{localStorage.setItem('dr_timer',JSON.stringify(T));}catch(e){}}
+const C=()=>S.timer;
+const remaining=()=>T.running?Math.max(0,(T.endAt-Date.now())/1000):T.left;
+const swElapsed=()=>T.swAcc+(T.running&&T.mode==='stopwatch'?(Date.now()-T.swStart)/1000:0);
+const swActive=()=>T.mode==='stopwatch'&&(T.running||T.swAcc>0);
+const timerActive=()=>T.mode==='timer'&&T.phase!=='idle';
+const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:C().work)*60;
+const displayTime=()=>T.mode==='stopwatch'?mmss(swElapsed()):mmss(T.phase==='idle'?C().work*60:remaining());
+const todayTarget=()=>{const d=new Date().getDay();return d===6?S.targets.sat:d===0?S.targets.sun:S.targets.weekday;};
+let _saveT=null,_phaseBusy=false;
+function beep(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();[0,.28,.56].forEach(t=>{const o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=880;o.connect(g);g.connect(a.destination);const s=a.currentTime+t;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.25,s+.02);g.gain.exponentialRampToValueAtTime(.0001,s+.22);o.start(s);o.stop(s+.24);});}catch(e){}}
+async function recordSession(minutes,mode){
+  minutes=Math.round(minutes);if(minutes<1)return;
+  try{await api('/api/sessions',{action:'add',date:T.startDate||ld(new Date()),start:T.startClock||hhmm(new Date()),minutes,label:T.label||'',distractions:T.distractions||0,note:T.note||'',mode});}
+  catch(e){toast('Could not save session: '+e.message,'err');}
+}
+/* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
+function beginWork(hold){const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginBreak(long,hold){const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function startWaiting(){if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='long'?'▶ Start long break':'▶ Start break';
+function resetTimer(keepMode){const mode=T.mode;Object.assign(T,{phase:'idle',running:false,waiting:false,endAt:0,left:0,session:1,distractions:0,swStart:0,swAcc:0,startClock:'',startDate:''});if(keepMode)T.mode=mode;tsave();document.title='Dream Routine';}
+async function phaseDone(){
+  if(_phaseBusy)return;_phaseBusy=true;
+  try{const c=C();
+    if(T.phase==='work'){
+      await recordSession(c.work,'timer');beep();
+      const go=()=>{startWaiting();refreshFocusViews();};
+      if(T.session>=c.sessions){notify(`All ${c.sessions} sessions done — ${fmtMin(c.work*c.sessions)} focused 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);}
+      else{const long=T.session%c.long_every===0;beginBreak(long,true);
+        notify(long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`,{title:'Session over',icon:'✅',action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
+    }else{beep();T.session++;beginWork(true);
+      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`,{title:'Break over',icon:'⏰',action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
+  }finally{_phaseBusy=false;}
+  refreshFocusViews();
+}
+function timerTick(){
+  if(timerActive()&&T.running&&Date.now()>=T.endAt)phaseDone();
+  const t=displayTime(),act=timerActive()||swActive();
+  document.title=act?`${t} · ${T.phase==='break'||T.phase==='long'?'Break':'Focus'} · Dream Routine`:'Dream Routine';
+  document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
+  const rg=$('#bigring');
+  if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
+}
+function refreshFocusViews(){if(STATE.view==='focus'&&!STATE.editing)vFocus($('#main'));else if(STATE.view==='today')renderMini();}
+function renderMini(){
+  const el=$('#focusmini');if(!el)return;const sw=T.mode==='stopwatch',act=timerActive()||swActive();
+  el.innerHTML=`<div class="row between" style="margin-top:0"><h3 style="margin:0">Focus</h3><button class="ghost" id="openf">Open timer →</button></div>
+   <div class="timer ${T.running?'running':''}" data-tt>${displayTime()}</div>
+   <div class="lbl center">${act?(sw?'Stopwatch':T.phase==='work'?`Session ${T.session} of ${C().sessions}`:'Break')+(T.label?' · '+esc(T.label):'')+(T.running?'':T.waiting?' · waiting for you':' · paused'):`${C().work} min × ${C().sessions} sessions ready`}</div>
+   <div class="row center"><button id="miniBtn">${!act?'▶ Start':T.running?'⏸ Pause':T.waiting?waitLabel():'▶ Resume'}</button></div>`;
+  $('#openf').onclick=()=>go('focus');
+  $('#miniBtn').onclick=()=>{
+    if(!act){if(sw){go('focus');return;}T.session=1;beginWork();}
+    else if(T.running){if(sw){T.swAcc=swElapsed();}else{T.left=remaining();}T.running=false;tsave();}
+    else if(!sw&&T.waiting){startWaiting();}
+    else{if(sw){T.swStart=Date.now();}else{T.endAt=Date.now()+T.left*1000;}T.running=true;tsave();}
+    renderMini();};
+}
+async function vFocus(m){
+  const c=C(),today=ld(new Date()),ss=await api(`/api/sessions?from=${today}&to=${today}`);
+  const doneMin=ss.reduce((a,x)=>a+x.minutes,0),tgt=todayTarget(),sw=T.mode==='stopwatch',act=timerActive()||swActive();
+  const circ=2*Math.PI*136,longs=Math.floor((c.sessions-1)/c.long_every);
+  const totalPlan=c.work*c.sessions+c.break*(c.sessions-1-longs)+c.long_break*longs;
+  const finish=hhmm(new Date(Date.now()+totalPlan*60000));
+  const phaseTxt=sw?(T.running?'Stopwatch running':swActive()?'Paused':'Stopwatch'):!act?'Ready to focus':(T.phase==='work'?`Session ${T.session} of ${c.sessions}`:T.phase==='long'?'Long break':'Short break')+(T.running?'':T.waiting?' · waiting for you':' · paused');
+  const labels=[...new Set([...c.labels,...(T.label&&!c.labels.includes(T.label)?[T.label]:[])])];
+  const step=(k,label,unit)=>`<div class="stepper"><span>${label}</span><div class="stepctl"><button class="ghost" data-step="${k}" data-d="-1">−</button><b>${c[k]}</b><button class="ghost" data-step="${k}" data-d="1">＋</button></div><span class="lbl">${unit}</span></div>`;
+  let ctrls='';
+  if(!sw){if(!act)ctrls='<button id="tStart">▶ Start</button>';
+    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase!=='work'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
+  else{if(!swActive())ctrls='<button id="sStart">▶ Start</button>';
+    else ctrls=(T.running?'<button id="sPause">⏸ Pause</button>':'<button id="sResume">▶ Resume</button>')+'<button class="ok" id="sStop">■ Stop &amp; save</button>'+(!T.running?'<button class="ghost" id="sDiscard">✕ Discard</button>':'');}
+  const showHit=(T.phase==='work'&&!sw)||(sw&&T.running);
+  m.innerHTML=`<div class="view">
+   <div class="row between" style="margin-top:0"><h1 class="page">Focus</h1><div class="pill glass">${(doneMin/60).toFixed(1)} / ${tgt} h today</div></div>
+   <div class="row center"><div class="seg" style="width:270px"><button data-mode="timer" class="${!sw?'on':''}">Timer</button><button data-mode="stopwatch" class="${sw?'on':''}">Stopwatch</button></div></div>
+   <div class="row center"><span class="lbl">Label</span><select id="flabel" style="min-width:160px"><option value="">Unlabelled</option>${labels.map(l=>`<option ${l===T.label?'selected':''}>${esc(l)}</option>`).join('')}<option value="__new">＋ New label…</option></select>
+    <input id="fnote" style="min-width:280px" placeholder="Comment / note…" value="${esc(T.note)}"></div>
+   <div class="lbl center" style="margin-top:6px">Beat distractions!</div>
+   <div class="bigwrap"><svg width="300" height="300" viewBox="0 0 300 300"><circle cx="150" cy="150" r="136" class="ringbg" style="stroke-width:8"/>
+     <circle id="bigring" data-c="${circ}" cx="150" cy="150" r="136" fill="none" stroke="${T.phase==='break'||T.phase==='long'?'var(--ok)':'var(--acc)'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 150 150)"/></svg>
+    <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
+     ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
+   <div class="row center">${ctrls}</div>
+   ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
+    <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}</div>`:''}
+   <div class="glass card" style="max-width:640px;margin:16px auto"><div class="row between" style="margin-top:0"><h3 style="margin:0">Today's sessions</h3><span class="lbl">${ss.length} · ${fmtMin(doneMin)}</span></div>
+    ${ss.slice().reverse().map(x=>`<div class="srow"><b>${x.start}</b><span>${x.label?`<span class="tag2">${esc(x.label)}</span> `:''}${esc(x.note)}</span><span>${x.minutes} min</span><span class="lbl">${x.distractions} distr.</span></div>`).join('')||'<div class="lbl">No sessions yet today — start one.</div>'}</div></div>`;
+  timerTick();
+  const LIM={work:[1,180,5],sessions:[1,12,1],break:[0,60,1],long_every:[1,12,1],long_break:[0,90,5]};
+  m.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{const k=b.dataset.step,[lo,hi,st]=LIM[k];c[k]=Math.max(lo,Math.min(hi,c[k]+(+b.dataset.d)*st));vFocus(m);
+    clearTimeout(_saveT);_saveT=setTimeout(async()=>{try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}},400);});
+  m.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(act)return toast('Finish or cancel the current session first','err');T.mode=b.dataset.mode;tsave();vFocus(m);});
+  const lab=$('#flabel'),note=$('#fnote');
+  lab.onchange=async()=>{if(lab.value==='__new'){const n=(prompt('New label (e.g. Cloud exam, DSA):')||'').trim().slice(0,24);
+      if(n){if(!c.labels.includes(n))c.labels.push(n);T.label=n;tsave();try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}}vFocus(m);}
+    else{T.label=lab.value;tsave();}};
+  note.onfocus=()=>{STATE.editing=true;};note.onblur=()=>{STATE.editing=false;};note.oninput=()=>{T.note=note.value;tsave();};
+  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=fn;};
+  const pickLabel=()=>lab.value==='__new'?'':lab.value;
+  on('tStart',()=>{T.label=pickLabel();T.note=note.value;T.session=1;beginWork();vFocus(m);});
+  on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
+  on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
+  on('tGo',()=>{startWaiting();vFocus(m);});
+  on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
+  on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
+  on('sStart',()=>{const n=new Date();T.mode='stopwatch';T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;T.swAcc=0;T.swStart=Date.now();T.running=true;T.label=pickLabel();T.note=note.value;tsave();vFocus(m);});
+  on('sPause',()=>{T.swAcc=swElapsed();T.running=false;tsave();vFocus(m);});
+  on('sResume',()=>{T.swStart=Date.now();T.running=true;tsave();vFocus(m);});
+  on('sStop',async()=>{const mins=swElapsed()/60;T.swAcc=mins*60;T.running=false;if(mins>=1){await recordSession(mins,'stopwatch');toast(`✓ Saved ${Math.round(mins)} min`);}else toast('Under a minute — not saved');resetTimer(true);vFocus(m);});
+  on('sDiscard',()=>{if(confirm('Discard this stopwatch session?')){resetTimer(true);vFocus(m);}});
+  on('hit',()=>{T.distractions++;tsave();const d=$('#dcount');if(d)d.textContent=T.distractions;toast('Noted — back to it 💪');});
+}
+
+/* ---------- statistics (History · Work statistics · Focus analysis) ---------- */
+const STS={tab:'history',range:'weekly',offset:0,from:'',to:''};
+function rangeDates(){
+  const now=new Date();let f,t,label;
+  if(STS.range==='daily'){const d=new Date(now);d.setDate(d.getDate()+STS.offset);f=t=ld(d);label=STS.offset===0?'Today':STS.offset===-1?'Yesterday':d.toDateString();}
+  else if(STS.range==='weekly'){const d=new Date(now);d.setDate(d.getDate()-((d.getDay()+6)%7)+7*STS.offset);const e=new Date(d);e.setDate(d.getDate()+6);f=ld(d);t=ld(e);
+    label=STS.offset===0?'This week':STS.offset===-1?'Last week':`${d.toDateString().slice(4,10)} – ${e.toDateString().slice(4,10)}`;}
+  else if(STS.range==='monthly'){const d=new Date(now.getFullYear(),now.getMonth()+STS.offset,1),e=new Date(d.getFullYear(),d.getMonth()+1,0);f=ld(d);t=ld(e);
+    label=STS.offset===0?'This month':d.toLocaleString([],{month:'long',year:'numeric'});}
+  else{f=STS.from||ld(new Date(now.getTime()-6*864e5));t=STS.to||ld(now);if(t<f)[f,t]=[t,f];label='Custom range';}
+  return {f,t,label};
+}
+function daysBetween(f,t){const out=[],d=new Date(f+'T00:00:00'),e=new Date(t+'T00:00:00');while(d<=e&&out.length<400){out.push(ld(d));d.setDate(d.getDate()+1);}return out;}
+function bars(items){const max=Math.max(1,...items.map(i=>i.v)),showV=items.length<=14;
+  return `<div class="bars">${items.map(i=>`<div class="barcol" title="${esc(i.title||'')}">${showV?`<div class="barval">${i.v?fmtMin(i.v):''}</div>`:''}<div class="bar2" style="height:${i.v?Math.max(3,Math.round(84*i.v/max)):0}%"></div><div class="barlbl">${esc(i.label)}</div></div>`).join('')}</div>`;}
+async function vStats(m){
+  const R=rangeDates(),ss=await api(`/api/sessions?from=${R.f}&to=${R.t}`);
+  const total=ss.reduce((a,x)=>a+x.minutes,0),dist=ss.reduce((a,x)=>a+x.distractions,0),n=ss.length;
+  const head=`<h1 class="page">Statistics</h1><div class="tabs">${[['history','History'],['work','Work statistics'],['analysis','Focus analysis']].map(([k,l])=>`<div data-tab="${k}" class="${STS.tab===k?'on':''}">${l}</div>`).join('')}</div>
+   <div class="row">${['daily','weekly','monthly','custom'].map(r=>`<button class="chip ${STS.range===r?'on':''}" data-range="${r}">${r[0].toUpperCase()+r.slice(1)}</button>`).join('')}</div>
+   <div class="row between">${STS.range!=='custom'?'<button class="ghost" id="prev">‹</button>':'<span></span>'}<b>${esc(R.label)}</b>${STS.range!=='custom'?`<button class="ghost" id="next" ${STS.offset>=0?'disabled':''}>›</button>`:'<span></span>'}</div>
+   ${STS.range==='custom'?`<div class="row center"><input type="date" id="cf" value="${R.f}"> → <input type="date" id="ct" value="${R.t}"></div>`:''}`;
+  let body='';
+  if(STS.tab==='history'){
+    const byDay={};ss.forEach(x=>{(byDay[x.date]=byDay[x.date]||[]).push(x);});
+    let hchart;
+    if(STS.range==='daily'){const hrs=Array(24).fill(0);ss.forEach(x=>{hrs[+x.start.slice(0,2)]+=x.minutes;});hchart=bars(hrs.map((v,h)=>({label:pad(h),v,title:`${pad(h)}:00 · ${fmtMin(v)}`})).slice(6,24));}
+    else{const per={};ss.forEach(x=>{per[x.date]=(per[x.date]||0)+x.minutes;});
+      hchart=bars(daysBetween(R.f,R.t).map(d=>{const dt=new Date(d+'T00:00:00');return {label:STS.range==='weekly'?dt.toDateString().slice(0,3):String(dt.getDate()),v:per[d]||0,title:`${dt.toDateString()} · ${fmtMin(per[d]||0)}`};}));}
+    const byL={};ss.forEach(x=>{const k=x.label||'Unlabelled';byL[k]=(byL[k]||0)+x.minutes;});
+    const LC=['#0a84ff','#bf5af2','#30d158','#ff9f0a','#ff375f','#64d2ff','#ffd60a'];let acc=0;
+    const ents=Object.entries(byL).sort((a,b)=>b[1]-a[1]);
+    const donut=total?`<svg viewBox="0 0 42 42" width="130" height="130">${ents.map(([k,v],i)=>{const p=100*v/total,s=`<circle cx="21" cy="21" r="15.915" fill="none" stroke="${LC[i%LC.length]}" stroke-width="6" stroke-dasharray="${p} ${100-p}" stroke-dashoffset="${25-acc}"/>`;acc+=p;return s;}).join('')}<text x="21" y="23" text-anchor="middle" font-size="6" font-weight="700" fill="currentColor">${(total/60).toFixed(1)}h</text></svg>`:'';
+    const tgtH=STS.range==='daily'?todayTarget():STS.range==='weekly'?S.targets.weekday*5+S.targets.sat+S.targets.sun:0;
+    const head2=`<div class="grid">
+      <div class="glass card stat"><div class="bigemo">⏱️</div><div><div class="lbl">Focused</div><div class="strong xl">${fmtMin(total)}</div>${tgtH?`<div class="lbl">🎯 target ${tgtH}h · ${Math.round(100*total/60/tgtH)}%</div>`:''}</div></div>
+      <div class="glass card stat"><div class="bigemo">🍅</div><div><div class="lbl">Sessions</div><div class="strong xl">${n}</div></div></div>
+      <div class="glass card stat"><div class="bigemo">🧘</div><div><div class="lbl">Distractions</div><div class="strong xl">${dist}</div></div></div>
+      <div class="glass card stat"><div class="bigemo">📅</div><div><div class="lbl">Active days</div><div class="strong xl">${Object.keys(byDay).length}</div></div></div></div>
+     <div class="two"><div class="glass card"><h3>📊 ${STS.range==='daily'?'By hour':'By day'}</h3>${hchart}</div>
+      <div class="glass card"><h3>🏷️ By label</h3><div class="donutrow">${donut}<div>${ents.map(([k,v],i)=>`<div class="legend"><i style="background:${LC[i%LC.length]}"></i>${esc(k)} <b>${fmtMin(v)}</b> <span class="lbl">${Math.round(100*v/total)}%</span></div>`).join('')||'<div class="lbl">No sessions yet.</div>'}</div></div></div></div>
+     <h3 style="margin:18px 0 6px">🗂️ Sessions</h3>`;
+    body=Object.keys(byDay).sort().reverse().map(d=>{const items=byDay[d],dm=items.reduce((a,x)=>a+x.minutes,0);
+      return `<div class="dayhdr">${new Date(d+'T00:00:00').toDateString()} <span class="lbl">· ${fmtMin(dm)} · ${items.length} session${items.length===1?'':'s'}</span></div>`+
+        items.map(x=>`<div class="srow"><b>${x.start}</b><span>${x.label?`<span class="tag2">${esc(x.label)}</span> `:''}${esc(x.note)}${x.mode==='manual'?' <span class="lbl">(added)</span>':''}</span><span style="text-align:right"><b>${x.minutes} min</b><br><span class="lbl">${x.distractions} distractions</span></span><button class="icon" data-delsess="${x.id}" title="Delete">🗑️</button></div>`).join('');}).join('');
+    body=`${head2}<div class="glass card">${body||'<div class="lbl">No sessions in this range.</div>'}</div><div id="addform"></div><button class="fab" id="fab" title="Add a session manually">＋</button>`;
+  }else if(STS.tab==='work'){
+    let chart;
+    if(STS.range==='daily'){const hrs=Array(24).fill(0);ss.forEach(x=>{hrs[+x.start.slice(0,2)]+=x.minutes;});
+      const lo=Math.min(6,...ss.map(x=>+x.start.slice(0,2))),hi=Math.max(22,...ss.map(x=>+x.start.slice(0,2)));
+      chart=bars(hrs.map((v,h)=>({label:pad(h),v,title:`${pad(h)}:00 · ${fmtMin(v)}`})).slice(lo,hi+1));}
+    else{const per={};ss.forEach(x=>{per[x.date]=(per[x.date]||0)+x.minutes;});
+      chart=bars(daysBetween(R.f,R.t).map(d=>{const dt=new Date(d+'T00:00:00');return {label:STS.range==='weekly'?dt.toDateString().slice(0,3):String(dt.getDate()),v:per[d]||0,title:`${dt.toDateString()} · ${fmtMin(per[d]||0)}`};}));}
+    const byL={};ss.forEach(x=>{const k=x.label||'Unlabelled';byL[k]=(byL[k]||0)+x.minutes;});
+    const lrows=Object.entries(byL).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="hbar"><span>${esc(k)}</span><div class="track2"><i style="width:${total?100*v/total:0}%"></i></div><span>${fmtMin(v)} · ${total?Math.round(100*v/total):0}%</span></div>`).join('');
+    const days=Math.max(1,daysBetween(R.f,R.t).length);
+    body=`<div class="grid"><div class="glass card stat">${ic('timer','#ff9f0a',40)}<div><div class="lbl">Total focus</div><div class="strong xl">${fmtMin(total)}</div></div></div>
+     <div class="glass card stat">${ic('repeat','#bf5af2',40)}<div><div class="lbl">Sessions</div><div class="strong xl">${n}</div></div></div>
+     <div class="glass card stat">${ic('ruler','#32ade6',40)}<div><div class="lbl">Avg session</div><div class="strong xl">${n?fmtMin(total/n):'—'}</div></div></div>
+     <div class="glass card stat">${ic('cal','#ff375f',40)}<div><div class="lbl">Daily average</div><div class="strong xl">${fmtMin(total/days)}</div></div></div></div>
+     <div class="glass card"><h3>${STS.range==='daily'?'By hour':'By day'}</h3>${chart}</div>
+     <div class="glass card"><h3>By label</h3>${lrows||'<div class="lbl">No sessions in this range.</div>'}</div>`;
+  }else{
+    const clean=ss.filter(x=>!x.distractions).length,hrsF=total/60,hr=Array(24).fill(0);ss.forEach(x=>{hr[+x.start.slice(0,2)]+=x.minutes;});
+    const best=hr.indexOf(Math.max(...hr)),score=n?Math.round(100*clean/n):0;
+    const recent=await api(`/api/sessions?from=${ld(new Date(Date.now()-120*864e5))}&to=${ld(new Date())}`),daysSet=new Set(recent.map(x=>x.date));
+    let streak=0;const d=new Date();if(!daysSet.has(ld(d)))d.setDate(d.getDate()-1);while(daysSet.has(ld(d))){streak++;d.setDate(d.getDate()-1);}
+    body=`<div class="grid">
+     <div class="glass card stat"><div class="ringwrap">${ring(score/100,score>=80?'var(--ok)':score>=50?'var(--warn)':'var(--bad)')}<div class="ringval">${score}<small>%</small></div></div><div><div class="lbl">Distraction-free sessions</div><div class="strong">${clean} of ${n}</div></div></div>
+     <div class="glass card stat">${ic('target','#ff453a',40)}<div><div class="lbl">Distractions per focus hour</div><div class="strong xl">${hrsF?(dist/hrsF).toFixed(1):'—'}</div></div></div>
+     <div class="glass card stat">${ic('flame','#ff6b2c',40)}<div><div class="lbl">Current streak</div><div class="strong xl">${streak} day${streak===1?'':'s'}</div></div></div>
+     <div class="glass card stat">${ic('sun','#ff9f0a',40)}<div><div class="lbl">Peak focus hour</div><div class="strong xl">${total?pad(best)+':00':'—'}</div></div></div></div>
+     <div class="glass card"><h3>When you focus (minutes, by start hour)</h3>${bars(hr.map((v,h)=>({label:pad(h),v,title:`${pad(h)}:00 · ${fmtMin(v)}`})).slice(5,24))}</div>
+     <div class="glass card lbl">${n?`You focus best around <b>${pad(best)}:00</b>. ${score>=80?'Distraction control is strong — give that slot to your hardest topics.':'Try the phone in another room for the next session and watch this % move.'}`:'Run a few sessions and your patterns show up here.'}</div>`;
+  }
+  m.innerHTML=`<div class="view">${head}${body}</div>`;
+  m.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>{STS.tab=e.dataset.tab;vStats(m);});
+  m.querySelectorAll('[data-range]').forEach(e=>e.onclick=()=>{STS.range=e.dataset.range;STS.offset=0;vStats(m);});
+  const pv=$('#prev'),nx=$('#next');if(pv)pv.onclick=()=>{STS.offset--;vStats(m);};if(nx)nx.onclick=()=>{if(STS.offset<0){STS.offset++;vStats(m);}};
+  const cf=$('#cf'),ct=$('#ct');if(cf){cf.onchange=()=>{STS.from=cf.value;vStats(m);};ct.onchange=()=>{STS.to=ct.value;vStats(m);};}
+  m.querySelectorAll('[data-delsess]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this session?'))return;await api('/api/sessions',{action:'delete',id:b.dataset.delsess});toast('Deleted');vStats(m);});
+  const fab=$('#fab');
+  if(fab)fab.onclick=()=>{STATE.editing=true;const now=new Date(),c=C();
+    $('#addform').innerHTML=`<div class="glass card"><h3>Add a session</h3><div class="form">
+     <label>Date<input type="date" id="aDate" value="${ld(now)}"></label><label>Start<input type="time" id="aStart" value="${hhmm(now)}"></label>
+     <label>Minutes<input type="number" id="aMin" min="1" max="600" value="${c.work}"></label><label>Distractions<input type="number" id="aDis" min="0" max="99" value="0"></label>
+     <label class="wide">Label<select id="aLab"><option value="">Unlabelled</option>${c.labels.map(l=>`<option>${esc(l)}</option>`).join('')}</select></label><label class="wide">Note<input id="aNote" placeholder="optional"></label></div>
+     <div class="row"><button id="aSave">Save session</button><button class="ghost" id="aCancel">Cancel</button></div></div>`;
+    $('#addform').scrollIntoView({behavior:'smooth'});
+    $('#aCancel').onclick=()=>{STATE.editing=false;$('#addform').innerHTML='';};
+    $('#aSave').onclick=async()=>{try{await api('/api/sessions',{action:'add',date:$('#aDate').value,start:$('#aStart').value,minutes:+$('#aMin').value,distractions:+$('#aDis').value,label:$('#aLab').value,note:$('#aNote').value,mode:'manual'});STATE.editing=false;toast('✓ Session added');vStats(m);}catch(e){toast(e.message,'err');}};};
+}
+
+/* ---------- today ---------- */
+async function vToday(m){
+  const d=await api('/api/dashboard'),now=new Date(),h=now.getHours();
+  const greet=h<5?'Still up':h<12?'Good morning':h<17?'Good afternoon':'Good evening';
+  const dow=now.getDay(),target=dow===6?S.targets.sat:dow===0?S.targets.sun:S.targets.weekday;
+  const fh=(d.focus_today||0)/60,pct=target?Math.min(1,fh/target):0,today0=new Date(now.toDateString());
+  const ms=(S.milestones||[]).map(x=>{const dt=new Date(x.date+'T00:00:00'),days=Math.ceil((dt-today0)/864e5);
+    return `<div class="glass card stat" data-go="settings" title="Edit milestones in Settings"><div class="ringwrap">${ring(Math.max(0,1-days/60),days<=7?'var(--warn)':'var(--acc)')}<div class="ringval">${days}<small>d</small></div></div><div><div class="lbl">${esc(x.label)}</div><div class="strong">${dt.toDateString()}</div></div></div>`;}).join('');
+  const ws=d.week_stats;
+  m.innerHTML=`<div class="view">
+   <div class="hero glass" data-go="focus" title="Open the focus timer"><div><div class="lbl">${now.toDateString()}</div><h1>${greet}, ${esc(S.name)}</h1>
+     <div class="lbl">Study target today <b>${target}h</b> · focused so far <b>${fh.toFixed(2)}h</b></div></div>
+     <div class="ringwrap">${ring(pct,'var(--ok)',104)}<div class="ringval big">${Math.round(pct*100)}<small>%</small></div></div></div>
+   <div class="grid">${ms}
+    <div class="glass card stat clickable" id="c-cards">${ic('cards','#5e5ce6',40)}<div><div class="lbl">Flashcards due</div><div class="strong xl">${d.cards_due}</div></div></div>
+    <div class="glass card stat clickable" id="c-mist">${ic('target','#ff453a',40)}<div><div class="lbl">Open mistakes</div><div class="strong xl">${d.open_mistakes}</div></div></div>
+    <div class="glass card stat" data-go="doc:04-90-Day-Plan.md" title="Open the plan">${ic('check','#30d158',40)}<div><div class="lbl">#1 hit this week</div><div class="strong xl">${ws.hit}/${ws.logged}</div></div></div>
+    <div class="glass card stat" data-go="stats" title="Open Statistics">${ic('trend','#0a84ff',40)}<div><div class="lbl">Study logged this week</div><div class="strong xl">${ws.hours}h</div></div></div></div>
+   <div class="two"><div>
+     <div class="glass card" id="focusmini" data-go="focus"></div>
+     <div class="glass card"><h3>Log today</h3>
+      <div class="form" id="lform">
+       <label>#1 done<select id="l1"><option>✓</option><option>✗</option></select></label>
+       <label>Study h<input id="ls" type="number" step="0.25" min="0" value="${fh>0?fh.toFixed(2):''}" placeholder="${target}"></label>
+       <label>Scroll min<input id="lsc" type="number" min="0" placeholder="20"></label>
+       <label>Gym<select id="lg"><option>✓</option><option>✗</option><option>rest</option></select></label>
+       <label class="wide">Quests<input id="lq" placeholder="eng✓ read✓ dsa✗"></label>
+       <label class="wide">Note<input id="ln" placeholder="one honest line"></label></div>
+      <div class="tpl" id="preview"></div>
+      <div class="row"><button id="lsave">Save log</button><span class="lbl">Goes to the inbox → tonight's nudge files it into 06.</span></div></div>
+    </div>
+    <div class="glass card"><h3>${mdi(d.week_title||'This week')}</h3>
+     ${d.week_log.map(l=>'<div class="logline"><span class="ltxt">'+mdi(l)+'</span></div>').join('')||'<div class="lbl">No entries yet.</div>'}
+     ${d.inbox.length?'<h4>Pending — Claude files these tonight</h4>'+d.inbox.map((l,i)=>`<div class="logline pend"><span class="ltxt" id="it${i}">${esc(l)}</span><span class="acts"><button class="icon" data-ed="${i}" title="Edit">✏️</button><button class="icon" data-del="${i}" title="Delete">🗑️</button></span></div>`).join(''):''}
+     ${d.quiz_results.length?'<h4>Recent quizzes</h4>'+d.quiz_results.map(l=>'<div class="logline"><span class="ltxt">'+esc(l)+'</span></div>').join(''):''}</div></div></div>`;
+  renderMini();
+  const line=()=>`#1 ${$('#l1').value} | study ${$('#ls').value||0}/${target}h | scroll ${$('#lsc').value||0}m | gym ${$('#lg').value} | quests: ${$('#lq').value||'-'} | ${$('#ln').value||''}`;
+  const upd=()=>{$('#preview').textContent=line();};
+  $('#lform').querySelectorAll('input,select').forEach(e=>{e.oninput=()=>{STATE.editing=true;upd();};e.onchange=e.oninput;});upd();
+  $('#lsave').onclick=async()=>{await api('/api/log',{line:line()});STATE.editing=false;toast('✓ Logged — nice work');go('today',true);};
+  $('#c-cards').onclick=()=>go('cards');$('#c-mist').onclick=()=>go('mistakes');
+  m.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this pending log entry?'))return;await api('/api/inbox',{action:'delete',index:+b.dataset.del});toast('Deleted');go('today',true);});
+  m.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const i=+b.dataset.ed,sp=$('#it'+i),full=d.inbox[i],cut=full.indexOf('): '),body=cut>=0?full.slice(cut+3):full;
+    STATE.editing=true;sp.innerHTML=`<input style="width:100%" value="${esc(body)}"><div class="lbl small">Enter to save · Esc to cancel</div>`;const inp=sp.querySelector('input');inp.focus();
+    inp.onkeydown=async e=>{if(e.key==='Enter'){await api('/api/inbox',{action:'update',index:i,line:inp.value});STATE.editing=false;toast('Updated');go('today',true);}if(e.key==='Escape'){STATE.editing=false;go('today',true);}};});
+}
+
+/* ---------- flashcards ---------- */
+async function vCards(m){
+  const d=await api('/api/cards'),decks=[...new Set(d.cards.map(c=>c.deck))];
+  let deck='all',mode='due',shuffle=false,queue=[],i=0,flipped=false;
+  const graded={};
+  const shuf=a=>{a=a.slice();for(let k=a.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[a[k],a[j]]=[a[j],a[k]];}return a;};
+  const head=()=>{const due=d.cards.filter(c=>c.due_now).length;
+    return `<h1 class="page">Flashcards</h1><div class="sub">${d.cards.length} cards · ${due} due · knew it → next box (1d, 3d, 7d, 14d) · missed → back to box 1</div>
+    <div class="row between"><div class="seg" style="width:300px">${[['due','Due ('+due+')'],['all','All cards'],['missed','Missed']].map(([k,l])=>`<button data-mode="${k}" class="${mode===k?'on':''}">${l}</button>`).join('')}</div>
+     <button class="chip ${shuffle?'on':''}" id="shuf">Shuffle</button></div>
+    <div class="row">${['all',...decks].map(x=>`<button class="chip ${x===deck?'on':''}" data-deck="${esc(x)}">${x==='all'?'All decks':esc(x)}</button>`).join('')}</div>`;};
+  const hook=()=>{
+    m.querySelectorAll('[data-deck]').forEach(b=>b.onclick=()=>{deck=b.dataset.deck;build();});
+    m.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;build();});
+    const s=$('#shuf');if(s)s.onclick=()=>{shuffle=!shuffle;build();};};
+  const build=()=>{
+    let q=d.cards.filter(c=>deck==='all'||c.deck===deck);
+    if(mode==='due')q=q.filter(c=>c.due_now);
+    if(mode==='missed')q=q.filter(c=>graded[c.id]==='miss'||(c.box===1&&!c.due_now));
+    queue=shuffle?shuf(q):q;i=0;draw();};
+  const draw=()=>{
+    if(!queue.length){STATE.editing=false;
+      m.innerHTML='<div class="view">'+head()+`<div class="glass card center" style="padding:40px"><div style="font-size:52px">${mode==='due'?'🎉':'🗂️'}</div><h2>${mode==='due'?'All caught up':'Nothing here'}</h2><div class="lbl">${mode==='due'?'Switch to "All cards" to revisit anything, any time.':'Try another deck or mode.'}</div></div></div>`;hook();return;}
+    if(i>=queue.length){STATE.editing=false;const done=Object.keys(graded).length;
+      m.innerHTML='<div class="view">'+head()+`<div class="glass card center" style="padding:40px"><div style="font-size:52px">✅</div><h2>End of this set</h2><div class="lbl">${done} graded this session</div>
+       <div class="row center"><button class="ghost" id="back1">‹ Go back</button><button id="again">↺ Start over</button></div></div></div>`;
+      hook();$('#back1').onclick=()=>{i=queue.length-1;draw();};$('#again').onclick=()=>{i=0;draw();};if(mode==='due'&&done)confetti();return;}
+    STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];
+    m.innerHTML='<div class="view">'+head()+`<div class="bar" style="max-width:760px;margin:6px auto 0"><i style="width:${100*(i+1)/queue.length}%"></i></div>
+     <div class="lbl center">${i+1} / ${queue.length} · ${esc(c.deck)} · box ${c.box}${g?` · <b style="color:var(--${g==='knew'?'ok':'bad'})">${g==='knew'?'✓ knew it':'✗ missed'}</b>`:''}</div>
+     <div class="flip" id="flip"><div class="flipin"><div class="face glass"><span class="tag">Question</span>${md(c.q)}</div><div class="face back glass"><span class="tag">Answer</span>${md(c.a)}</div></div></div>
+     <div class="row center"><button class="ghost" id="prev" ${i===0?'disabled':''}>‹ Prev</button><span id="btns"><button class="ghost" id="show">Flip <span class="lbl">(space)</span></button></span><button class="ghost" id="next">Next ›</button></div>
+     <div class="lbl center small">← → to move · space to flip · 1 missed · 2 knew it · moving on without grading keeps the card's schedule unchanged</div></div>`;
+    hook();
+    const grade=async r=>{await api('/api/card',{id:c.id,result:r});graded[c.id]=r;c.due_now=false;i++;draw();};
+    const flip=()=>{flipped=!flipped;$('#flip').classList.toggle('on',flipped);
+      $('#btns').innerHTML=flipped?'<button class="bad" id="miss">✗ Missed (1)</button> <button class="ok" id="knew">✓ Knew it (2)</button> <button class="ghost" id="unflip">Flip back</button>':'<button class="ghost" id="show">Flip <span class="lbl">(space)</span></button>';
+      if(flipped){$('#miss').onclick=()=>grade('miss');$('#knew').onclick=()=>grade('knew');$('#unflip').onclick=flip;}else $('#show').onclick=flip;};
+    $('#show').onclick=flip;$('#flip').onclick=flip;
+    $('#prev').onclick=()=>{if(i>0){i--;draw();}};$('#next').onclick=()=>{i++;draw();};
+    document.onkeydown=e=>{if(STATE.view!=='cards')return globalKeys(e);
+      if(e.code==='Space'){e.preventDefault();flip();}
+      else if(e.key==='ArrowLeft'){if(i>0){i--;draw();}}
+      else if(e.key==='ArrowRight'){i++;draw();}
+      else if(flipped&&e.key==='1')grade('miss');else if(flipped&&e.key==='2')grade('knew');else globalKeys(e);};
+  };
+  build();
+}
+
+/* ---------- quiz ---------- */
+async function vQuiz(m){
+  const list=await api('/api/quizzes');
+  m.innerHTML=`<div class="view"><h1 class="page">Quiz</h1><div class="sub">Scores go to the Sunday review. Every missed question becomes a flashcard automatically.</div>
+   <div class="grid">${list.map((q,k)=>`<div class="glass card clickable" data-k="${k}"><div style="margin-bottom:10px">${ic('quiz','#bf5af2',40)}</div><h3>${esc(q.title)}</h3><div class="lbl">${q.count} questions</div></div>`).join('')||'<div class="lbl">No quizzes yet — Claude adds a new set at each Sunday review.</div>'}</div></div>`;
+  m.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>runQuiz(m,list[+el.dataset.k].rel));
+}
+async function runQuiz(m,rel){
+  const qz=await api('/api/quiz?path='+encodeURIComponent(rel));let i=0,score=0;const missed=[];STATE.editing=true;
+  const draw=()=>{
+    const n=qz.questions.length;
+    if(i>=n){STATE.editing=false;const pct=n?score/n:0;
+      m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="glass card center" style="padding:30px"><div class="ringwrap">${ring(pct,pct>=.8?'var(--ok)':pct>=.6?'var(--warn)':'var(--bad)',140)}<div class="ringval big">${score}/${n}</div></div>
+       <h2>${pct>=.8?'Exam-ready on this set 🔥':pct>=.6?'Close — review the misses':'Good data — the misses are now flashcards'}</h2></div>
+       ${missed.length?'<div class="glass card"><h3>Missed → added to flashcards</h3>'+missed.map(x=>'<div class="logline"><span class="ltxt">'+mdi(x.q)+'</span></div>').join('')+'</div>':''}
+       <div class="row"><button id="again" class="ghost">↺ Retry</button><button id="back">Back to quizzes</button></div></div>`;
+      api('/api/quiz-result',{quiz:rel,score,total:n,missed});if(pct>=.8)confetti();
+      $('#back').onclick=()=>go('quiz');$('#again').onclick=()=>runQuiz(m,rel);return;}
+    const q=qz.questions[i];
+    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score}</div><div class="bar"><i style="width:${100*i/n}%"></i></div>
+     <div class="glass card"><div style="font-size:16.5px;line-height:1.6">${md(q.q)}</div><div class="opts">${q.opts.map((o,k)=>`<button class="opt" data-k="${k}"><b>${'ABCDEFG'[k]}.</b> ${mdi(o.t)}</button>`).join('')}</div><div id="exp"></div></div></div>`;
+    const pick=k=>{if(m.querySelector('.opt:disabled'))return;
+      if(q.opts[k].ok)score++;else missed.push({q:q.q,a:q.opts.filter(o=>o.ok).map(o=>o.t).join(' / ')+(q.exp?'\n\n'+q.exp:''),opts:q.opts,exp:q.exp});
+      m.querySelectorAll('.opt').forEach((x,j)=>{x.disabled=true;if(q.opts[j].ok)x.classList.add('right');else if(j===k)x.classList.add('wrong');});
+      $('#exp').innerHTML=(q.exp?'<div class="exp">💡 '+mdi(q.exp)+'</div>':'')+'<button id="next">'+(i+1<n?'Next →':'See score')+' <span class="lbl">(Enter)</span></button>';
+      $('#next').onclick=()=>{i++;draw();};};
+    m.querySelectorAll('.opt').forEach(b=>b.onclick=()=>pick(+b.dataset.k));
+    document.onkeydown=e=>{const k='abcdefg'.indexOf(e.key.toLowerCase());if(k>=0&&k<q.opts.length)pick(k);else if(e.key==='Enter'&&$('#next'))$('#next').click();else globalKeys(e);};
+  };
+  draw();
+}
+
+/* ---------- labs ---------- */
+async function vLabs(m){
+  const d=await api('/api/labs');
+  m.innerHTML=`<div class="view"><h1 class="page">Labs</h1><div class="sub">Pick a lab → deploy on killercoda → fill FINDINGS as you go → tell Claude "lab done".</div>
+   <div class="row"><button class="ghost" id="guide">Guide</button><button class="ghost" id="scoring">Scoring</button></div>`+
+   d.tracks.map((t,ti)=>`<div class="track">${esc(t.track)}</div><div class="grid">${t.labs.map((l,li)=>`<div class="glass card clickable" data-t="${ti}" data-l="${li}"><div style="margin-bottom:10px">${ic('labs','#32ade6',40)}</div><h3>${esc(l.name)}</h3><div class="lbl">${l.findings?'worksheet lab':'quick drill'}</div></div>`).join('')}</div>`).join('')+'</div>';
+  m.querySelectorAll('[data-t]').forEach(el=>el.onclick=()=>openLab(m,d.tracks[+el.dataset.t].labs[+el.dataset.l]));
+  $('#guide').onclick=()=>vDoc(m,'labs/GUIDE.md','Lab guide');$('#scoring').onclick=()=>vDoc(m,'labs/SCORING.md','Scoring');
+}
+async function openLab(m,l){
+  STATE.editing=true;
+  let html='<div class="view"><div class="row"><button class="ghost" id="back">← All labs</button></div><div class="glass card doc">'+md(await api('/api/file?path='+encodeURIComponent(l.readme)))+'</div>';
+  for(const f of l.files){const body=await api('/api/file?path='+encodeURIComponent(f));
+    html+=`<div class="glass card"><div class="row between" style="margin-top:0"><b>${esc(f.split('/').pop())}</b><button class="ghost copy">Copy</button></div><pre class="code">${esc(body)}</pre></div>`;}
+  if(l.findings){const fv=await api('/api/file?path='+encodeURIComponent(l.findings));
+    html+=`<div class="glass card"><h3>FINDINGS — fill as you go, not after</h3><textarea id="fnd">${esc(fv)}</textarea><div class="row"><button id="fsave">Save FINDINGS <span class="lbl">(Ctrl+S)</span></button></div></div>`;}
+  m.innerHTML=html+'</div>';links(m);
+  $('#back').onclick=()=>go('labs');
+  m.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.closest('.card').querySelector('pre').textContent);b.textContent='Copied';toast('Copied — paste it into killercoda');});
+  if(l.findings){const save=async()=>{await api('/api/save',{path:l.findings,content:$('#fnd').value});toast('✓ FINDINGS saved');};$('#fsave').onclick=save;
+    document.onkeydown=e=>{if(e.ctrlKey&&e.key==='s'){e.preventDefault();save();}else globalKeys(e);};}
+}
+
+/* ---------- notes ---------- */
+async function vNotes(m){
+  const list=await api('/api/notes');
+  const nemo=n=>/az-700/i.test(n)?'🌐':/az-400/i.test(n)?'🚀':/cka|k8s/i.test(n)?'☸️':/score/i.test(n)?'📈':/recall/i.test(n)?'🧠':'📝';
+  STATE.note=STATE.note&&list.includes(STATE.note)?STATE.note:(list.find(n=>/az-700/i.test(n))||list[0]);
+  m.innerHTML=`<div class="view"><h1 class="page">Notes</h1><div class="sub">💡 After every video: Point | Artifact | Use. Start a line with <b>?</b> for a gap — it shows up below as ❓ and becomes a flashcard.</div>
+   <div class="row">${list.map(n=>`<button class="chip nb" data-p="${esc(n)}">${nemo(n)} ${esc(n.replace('notes/','').replace(/\.md$/,''))}</button>`).join('')}</div><div id="ned"></div></div>`;
+  m.querySelectorAll('.nb').forEach(b=>b.onclick=()=>{STATE.note=b.dataset.p;readNote(b.dataset.p);});
+  if(list.length)readNote(STATE.note);
+}
+async function readNote(p){
+  STATE.editing=false;document.querySelectorAll('.nb').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
+  const t=await api('/api/file?path='+encodeURIComponent(p));
+  const gaps=[...t.matchAll(/^\s*(?:[-*]\s*)?\?\s*(.+)$/gm)].map(x=>x[1].trim()).filter(Boolean);
+  const words=t.split(/\s+/).filter(Boolean).length;
+  $('#ned').innerHTML=`<div class="doctools"><span class="pill glass">📄 ${esc(p.replace('notes/',''))}</span><span class="lbl">🧾 ${words} words · ❓ ${gaps.length} gaps</span>
+     <button id="nedit">✏️ Edit</button></div>
+   ${gaps.length?`<details class="glass card sec gapbox" ${gaps.length<=8?'open':''}><summary><span class="sectitle">❓ Your gaps to master (${gaps.length})</span><span class="secmeta">tap a gap to find it</span></summary><div class="gaplist">${gaps.map((g,i)=>`<button class="gapchip" data-g="${i}">❓ ${mdi(g.length>110?g.slice(0,108)+'…':g)}</button>`).join('')}</div></details>`:''}
+   <div id="nread"></div>`;
+  richDoc($('#nread'),t,p,p.replace('notes/','').replace(/\.md$/,''));
+  $('#nedit').onclick=()=>editNote(p);
+  $('#ned').querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>{const q=$('#nread .docsearch');q.value=gaps[+b.dataset.g].replace(/[*_`]/g,'').slice(0,40);q.oninput();
+    const hit=[...$('#nread').querySelectorAll('.doc li,.doc p,.doc td')].find(e=>e.textContent.includes(q.value.slice(0,25)));if(hit){hit.classList.add('flash');hit.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>hit.classList.remove('flash'),2200);}});
+}
+async function editNote(p){
+  STATE.editing=true;document.querySelectorAll('.nb').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
+  const t=await api('/api/file?path='+encodeURIComponent(p));
+  $('#ned').innerHTML=`<div class="two"><div class="glass card"><div class="row between" style="margin-top:0"><b>✏️ ${esc(p)}</b><span><button id="nsave">💾 Save <span class="lbl">(Ctrl+S)</span></button> <button class="ghost" id="nread2">📖 Done</button></span></div><textarea id="ntxt" class="tall">${esc(t)}</textarea></div><div class="glass card doc" id="nprev">${md(t)}</div></div>`;
+  $('#nread2').onclick=async()=>{await api('/api/save',{path:p,content:$('#ntxt').value});toast('✓ Note saved');document.onkeydown=globalKeys;readNote(p);};
+  const save=async()=>{await api('/api/save',{path:p,content:$('#ntxt').value});toast('✓ Note saved');};
+  $('#ntxt').oninput=()=>{$('#nprev').innerHTML=md($('#ntxt').value);};
+  $('#nsave').onclick=save;
+  document.onkeydown=e=>{if(e.ctrlKey&&e.key==='s'){e.preventDefault();save();}else globalKeys(e);};
+}
+
+/* ---------- settings ---------- */
+async function vSettings(m){
+  STATE.editing=true;const s=JSON.parse(JSON.stringify(S));
+  const PAL=[['#0a84ff','#0a84ff'],['#bf5af2','#bf5af2'],['#ff375f','#ff375f'],['#ff453a','#ff453a'],['#ff9f0a','#ff9f0a'],['#ffd60a','#ffd60a'],['#30d158','#30d158'],['#8e8e93','#8e8e93']];
+  const daysOpt=v=>['daily','weekdays','weekends','mon','tue','wed','thu','fri','sat','sun'].concat(['daily','weekdays','weekends','mon','tue','wed','thu','fri','sat','sun'].includes(v)?[]:[v]).map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('');
+  const draw=()=>{
+    m.innerHTML=`<div class="view"><h1 class="page">Settings</h1><div class="sub">Everything here lives in <code>Dream App/config/settings.json</code> — Claude reads it too.</div>
+     <div class="two"><div>
+      <div class="glass card"><h3>Profile</h3><div class="form"><label class="full">Display name<input id="s-name" value="${esc(s.name)}"></label></div></div>
+      <div class="glass card"><h3>Appearance</h3>
+       <div class="seg" id="s-theme" style="max-width:340px">${['light','dark','system'].map(t=>`<button data-t="${t}" class="${s.theme===t?'on':''}">${t==='light'?'Light':t==='dark'?'Dark':'Auto'}</button>`).join('')}</div>
+       <div class="row" style="margin-top:14px"><span class="lbl">Accent</span><input type="color" id="s-a1" value="${s.accent}"><input type="color" id="s-a2" value="${s.accent2}">
+        <div class="palette">${PAL.map((p,i)=>`<div class="sw" data-pal="${i}" style="background:linear-gradient(135deg,${p[0]},${p[1]})"></div>`).join('')}</div></div></div>
+      <div class="glass card"><h3>Sync &amp; notifications</h3><div class="form">
+       <label>Sync every (s)<input id="s-ref" type="number" min="5" max="300" value="${s.refresh_seconds}"></label>
+       <label class="wide">Desktop notifications<select id="s-not"><option value="1" ${s.notifications?'selected':''}>On</option><option value="0" ${!s.notifications?'selected':''}>Off</option></select></label>
+       <label>&nbsp;<button class="ghost" id="s-perm" type="button">Allow</button></label></div>
+       <div class="lbl small">Each sync checks for file changes and your schedule, and alerts you when a routine block or reminder starts.</div></div>
+      <div class="glass card"><h3>Study targets (hours)</h3><div class="form">
+       <label>Weekday<input id="s-tw" type="number" step="0.25" value="${s.targets.weekday}"></label><label>Saturday<input id="s-ts" type="number" step="0.25" value="${s.targets.sat}"></label>
+       <label>Sunday<input id="s-tu" type="number" step="0.25" value="${s.targets.sun}"></label><label>Timer sound<select id="s-snd"><option value="1" ${s.timer.sound?'selected':''}>On</option><option value="0" ${!s.timer.sound?'selected':''}>Off</option></select></label></div></div>
+     </div><div>
+      <div class="glass card"><h3>Milestones</h3><div id="s-ms">${s.milestones.map((x,i)=>`<div class="mrow"><input data-ml="${i}" value="${esc(x.label)}" placeholder="Label"><input type="date" data-md="${i}" value="${x.date}"><button class="icon" data-mx="${i}" title="Remove">🗑️</button></div>`).join('')}</div>
+       <button class="ghost" id="s-madd">＋ Add milestone</button></div>
+      <div class="glass card"><h3>Reminders</h3><div class="lbl small" style="margin-bottom:10px">Your weekday routine blocks come from 03-Daily-Routine.md automatically; add extra reminders here.</div>
+       <div id="s-rm">${s.reminders.map((x,i)=>`<div class="rrow"><input data-rl="${i}" value="${esc(x.label)}" placeholder="Label"><input type="time" data-rt="${i}" value="${x.time}"><select data-rd="${i}">${daysOpt(x.days)}</select><button class="icon" data-rx="${i}" title="Remove">🗑️</button></div>`).join('')}</div>
+       <button class="ghost" id="s-radd">＋ Add reminder</button></div>
+      <div class="glass card"><h3>Security</h3><div class="form">
+       <label class="full">Current password<input type="password" id="s-po" autocomplete="current-password"></label>
+       <label class="wide">New password<input type="password" id="s-pn" autocomplete="new-password"></label><label class="wide">Confirm new<input type="password" id="s-pc" autocomplete="new-password"></label></div>
+       <div class="row"><button class="ghost" id="s-pw">Change password</button></div></div>
+     </div></div>
+     <div class="savebar"><button id="s-save">Save</button><button class="ghost" id="s-cancel">Discard changes</button></div></div>`;
+    const live=()=>applyTheme(s);
+    m.querySelectorAll('#s-theme button').forEach(b=>b.onclick=()=>{s.theme=b.dataset.t;draw();live();});
+    $('#s-a1').oninput=e=>{s.accent=e.target.value;live();};$('#s-a2').oninput=e=>{s.accent2=e.target.value;live();};
+    m.querySelectorAll('[data-pal]').forEach(el=>el.onclick=()=>{[s.accent,s.accent2]=PAL[+el.dataset.pal];draw();live();});
+    $('#s-perm').onclick=async()=>{if(!('Notification' in window))return toast('Notifications not supported here','err');const p=await Notification.requestPermission();toast(p==='granted'?'✓ Desktop notifications enabled':'Notifications blocked — allow them in the browser settings',p==='granted'?'':'err');};
+    const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
+      s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
+      s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value}));
+      s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
+    $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};
+    $('#s-radd').onclick=()=>{collect();s.reminders.push({label:'',time:'09:00',days:'daily'});draw();};
+    m.querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{collect();s.milestones.splice(+b.dataset.mx,1);draw();});
+    m.querySelectorAll('[data-rx]').forEach(b=>b.onclick=()=>{collect();s.reminders.splice(+b.dataset.rx,1);draw();});
+    $('#s-save').onclick=async()=>{collect();try{const prev=S.refresh_seconds;S=await api('/api/settings',s);applyTheme();toast('✓ Settings saved');STATE.editing=false;if(S.refresh_seconds!==prev)startLoops();go('settings');}catch(e){toast(e.message,'err');}};
+    $('#s-cancel').onclick=()=>{applyTheme();go('settings');};
+    $('#s-pw').onclick=async()=>{const o=$('#s-po').value,n=$('#s-pn').value;if(n.length<8)return toast('New password: at least 8 characters','err');if(n!==$('#s-pc').value)return toast('New passwords do not match','err');
+      try{await api('/api/password',{old:o,new:n});toast('✓ Password changed');['#s-po','#s-pn','#s-pc'].forEach(x=>$(x).value='');}catch(e){toast(e.message,'err');}};
+  };
+  draw();
+}
+boot();
+</script></body></html>"""
+
+
+def seed_starter():
+    """Fresh install only (no 03-Daily-Routine.md yet): copy starter/ templates into place. Never overwrites."""
+    import shutil
+    src = os.path.join(APP_DIR, "starter")
+    if not os.path.isdir(src) or os.path.exists(os.path.join(ROOT, "03-Daily-Routine.md")):
+        return
+    for base, _dirs, files in os.walk(src):
+        rel = os.path.relpath(base, src)
+        if rel == "app-data" or rel.startswith("app-data" + os.sep):
+            dest_dir = os.path.join(APP_DIR, os.path.relpath(base, os.path.join(src, "app-data")))
+        else:
+            dest_dir = os.path.join(ROOT, rel)
+        os.makedirs(dest_dir, exist_ok=True)
+        for fn in files:
+            d = os.path.join(dest_dir, fn)
+            if not os.path.exists(d):
+                shutil.copy2(os.path.join(base, fn), d)
+    print("First run: starter templates copied next to the app folder.")
+
+
+if __name__ == "__main__":
+    seed_starter()
+    print(f"Dream Routine app → http://localhost:{PORT}   (close this window to stop)")
+    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

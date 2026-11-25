@@ -1,0 +1,34 @@
+# Changelog
+
+## v1.0.0 — 2026-11-25 (first versioned baseline)
+Git history starts here; everything before was built Oct 11 – Nov 25, 2026 without version control.
+- Core: Today dashboard, countdowns, log form → inbox, schedule alerts from `03-Daily-Routine.md`
+- Focus: Engross-style timer + stopwatch, labels, distractions; breaks/sessions never auto-start (wait for a click)
+- Notifications: in-app popup + Windows notification for session over / break over / schedule start
+- Statistics: history with charts (by day/hour, by-label donut), work statistics, focus analysis
+- Flashcards (Leitner, Due/All/Missed, shuffle), Quizzes + permanent per-course wrong-answer bank
+- Labs with editable FINDINGS, Mistakes as cards (Open/Closed filters), Notes reader + editor with ❓ gap list
+- Rich reader for plan/routine/money pages: collapsible sections, TOC chips, search, PDF print
+- UI: macOS Sonoma-style glass theme, animated wallpaper, lock screen with clock, emoji headings, hover lift
+- Local sign-in (PBKDF2), session cookies
+
+## v1.0.1 — 2026-11-25
+- fix: buttons that already start with a symbol (■ Stop & save, ‹ Prev, ＋ Add …) no longer get a second emoji in front
+
+## v1.1.0 — 2026-11-25 (shareable public version)
+- feat: `starter/` templates copied automatically on a fresh install (never overwrites existing files)
+- feat: missing Markdown pages show a friendly "create this file" placeholder instead of an error
+- chore: generic defaults (name, labels, milestones, reminders) — personal values live only in your own `config/settings.json`
+- docs: public README with quick start; `Push to GitHub.bat` pushes to both the private and the public repo
+
+## v1.1.1 — 2026-11-25
+- docs: starter kit rewritten around one clear example (a "Cloud Fundamentals" exam): every page starts with "💡 What this page is for", plus example notes, flashcards, quiz, lab and mistakes
+
+## v1.1.2 — 2026-11-25
+- chore: `tools/sync_public_branch.py` keeps a clean `public` branch (same files as main, no private history); `Push to GitHub.bat` pushes main + tags to the private repo and `public` → `main` to the public repo
+
+## v1.2.0 — 2026-11-25
+- feat: automatic GitHub push — every app launch runs `tools/auto_push.bat` in the background (private: main + tags, public: clean branch); log in `tools/push-log.txt`
+
+## v1.2.1 — 2026-11-25
+- feat: `Create public repo (one time).bat` — installs GitHub CLI if needed, signs in once, creates the public repo and pushes both versions
