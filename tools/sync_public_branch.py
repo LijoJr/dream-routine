@@ -13,7 +13,7 @@ import tempfile
 
 APP = "Dream App"
 PERSONAL = ["config/auth.json", "config/settings.json", "data", "inbox", "flashcards",
-            "quizzes", "tools/push-log.txt", "_build", ".git-pre-move"]
+            "quizzes", "tips", "tools/push-log.txt", "_build", ".git-pre-move"]
 
 
 def git(*args, env=None):

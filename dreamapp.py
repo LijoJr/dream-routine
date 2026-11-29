@@ -95,6 +95,23 @@ def writable(rel):
     return os.path.basename(rel) == "FINDINGS.md" or (rel.startswith("notes/") and rel.endswith(".md"))
 
 
+def parse_tips():
+    """Dream App/tips/tips.md -> [{"name": section, "tips": [...]}]. Missing file -> []."""
+    path = os.path.join(APP_DIR, "tips", "tips.md")
+    if not os.path.exists(path):
+        return []
+    secs, cur = [], None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            ln = ln.rstrip()
+            if ln.startswith("## "):
+                cur = {"name": ln[3:].strip(), "tips": []}
+                secs.append(cur)
+            elif ln.startswith("- ") and cur is not None:
+                cur["tips"].append(ln[2:].strip())
+    return [s for s in secs if s["tips"]]
+
+
 def md_files(folder):
     d = os.path.join(ROOT, folder)
     if not os.path.isdir(d):
@@ -631,6 +648,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(parse_quiz(q.get("path", [""])[0]))
             if p == "/api/labs":
                 return self._json(scan_labs())
+            if p == "/api/tips":
+                return self._json(parse_tips())
             if p == "/api/notes":
                 os.makedirs(os.path.join(ROOT, "notes"), exist_ok=True)
                 return self._json(md_files("notes"))
@@ -926,6 +945,11 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .srow:hover{background:var(--hl);transform:translateX(4px)}
 .stat .sq,.stat .ringwrap,.stat .bigemo{transition:transform .25s}.glass.card:hover .sq,.glass.card:hover .ringwrap,.glass.card:hover .bigemo{transform:scale(1.08) rotate(-3deg)}
 @media (prefers-reduced-motion:reduce){.glass.card,.hero,details.sec,.mcard,.chip,.nav,.srow{transition:none!important;transform:none!important}}
+.tipcard{width:520px;text-align:left}.tipcard .popicon,.tipcard .poptitle{text-align:center}
+.tiprow{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)}.tiphead{font-size:12px;font-weight:700;color:var(--mut);margin-bottom:3px}.tiptext{font-size:14px;line-height:1.5}
+.tipbar{max-width:640px;margin:14px auto 0;display:flex;align-items:center;gap:12px;font-size:14px;line-height:1.45}.tipbar #tipline{flex:1}
+.tipbadge{white-space:nowrap;font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:20px;background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--acc)}
+.popmsg{white-space:pre-line}
 /* ---- rich reader / mistakes / notes / stats (Nov 25) ---- */
 .doctitle{font-size:20px;font-weight:700;margin:4px 0 10px}
 .doctools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 12px}.doctools .docsearch{flex:1;min-width:200px;max-width:380px;border-radius:20px;padding:8px 14px}
@@ -1105,6 +1129,8 @@ async function boot(){
   S=await api('/api/settings');applyTheme();try{localStorage.setItem('dr_name',S.name||'');}catch(e){}
   askNotifyPermission();
   STATE.blocks=(await api('/api/schedule')).blocks;
+  try{STATE.tips=await api('/api/tips');}catch(e){STATE.tips=[];}
+  if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
@@ -1189,6 +1215,17 @@ function emoFor2(t){t=(t||'').toLowerCase();for(const [k,e] of BEMO)if(t.include
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(!g||e.target.closest('button,a,input,select,textarea,summary'))return;go(g.dataset.go);});
 new MutationObserver(()=>{clearTimeout(window._emoT);window._emoT=setTimeout(()=>decorate(document.getElementById('app')),30);})
   .observe(document.documentElement,{childList:true,subtree:true});
+/* ---------- tips (Nov 29, his ask): study rules + Atomic Habits + money, on sign-in / Focus / session end ---------- */
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const tipSuffix=re=>{const x=tipFrom(re).replace(/[*_`]/g,'');return x?'\n\n💡 '+x:'';};
+function tipFrom(match){const t=STATE.tips||[];const sec=t.find(x=>match.test(x.name))||pick(t.length?t:[{tips:['']}]);return sec&&sec.tips.length?pick(sec.tips):'';}
+function showTipsPopup(){const t=STATE.tips||[];if(!t.length)return;
+  let box=$('#drpop');if(!box){box=document.createElement('div');box.id='drpop';document.body.appendChild(box);}
+  const draw=()=>{box.innerHTML=`<div class="popcard glass tipcard"><div class="popicon">💡</div><div class="poptitle">Before you start</div>
+    ${t.map(sec=>`<div class="tiprow"><div class="tiphead">${esc(sec.name)}</div><div class="tiptext">${mdi(pick(sec.tips))}</div></div>`).join('')}
+    <div class="popbtns"><button class="ghost" id="tipMore">🔀 More</button><button id="tipGo">🚀 Let's go</button></div></div>`;
+    $('#tipMore').onclick=draw;$('#tipGo').onclick=()=>{box.hidden=true;};};
+  draw();box.hidden=false;}
 /* ---------- rich reader (Nov 25, his ask): short, scannable, collapsible, emoji, PDF for full details ---------- */
 STATE.open=STATE.open||{};
 function printDoc(title,html){const f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
@@ -1291,9 +1328,9 @@ async function phaseDone(){
       const go=()=>{startWaiting();refreshFocusViews();};
       if(T.session>=c.sessions){notify(`All ${c.sessions} sessions done — ${fmtMin(c.work*c.sessions)} focused 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);}
       else{const long=T.session%c.long_every===0;beginBreak(long,true);
-        notify(long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`,{title:'Session over',icon:'✅',action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
+        notify((long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`)+tipSuffix(/habit|money/i),{title:'Session over',icon:'✅',action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
     }else{beep();T.session++;beginWork(true);
-      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`,{title:'Break over',icon:'⏰',action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
+      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`+tipSuffix(/study/i),{title:'Break over',icon:'⏰',action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
   }finally{_phaseBusy=false;}
   refreshFocusViews();
 }
@@ -1346,6 +1383,7 @@ async function vFocus(m){
     <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
      ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
    <div class="row center">${ctrls}</div>
+   ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
     <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}</div>`:''}
    <div class="glass card" style="max-width:640px;margin:16px auto"><div class="row between" style="margin-top:0"><h3 style="margin:0">Today's sessions</h3><span class="lbl">${ss.length} · ${fmtMin(doneMin)}</span></div>
@@ -1366,6 +1404,7 @@ async function vFocus(m){
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
+  on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
   on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
   on('sStart',()=>{const n=new Date();T.mode='stopwatch';T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;T.swAcc=0;T.swStart=Date.now();T.running=true;T.label=pickLabel();T.note=note.value;tsave();vFocus(m);});

@@ -37,3 +37,7 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: private repo becomes a full backup of the Dream Routine folder (sign-in file excluded); app moved under `Dream App/`
 - feat: public repo is generated from the app code only (`tools/sync_public_branch.py`), clean history
 - feat: every app launch snapshots changes, then pushes private + public automatically
+
+## v2.1.0 — 2026-11-29
+- feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
+- feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
