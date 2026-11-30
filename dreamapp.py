@@ -1115,10 +1115,11 @@ const ICONS={
  repeat:'<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
  ruler:'<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
  flame:'<path d="M12 22c4 0 7-3 7-7 0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8 0 4 3 7 7 7z"/>',
+ mind:'<circle cx="12" cy="12" r="2.6"/><circle cx="4.5" cy="6" r="1.8"/><circle cx="19.5" cy="6" r="1.8"/><circle cx="4.5" cy="18" r="1.8"/><circle cx="19.5" cy="18" r="1.8"/><path d="M6 7l4 3.5M18 7l-4 3.5M6 17l4-3.5M18 17l-4-3.5"/>',
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'};
 function ic(name,color,size){size=size||22;const g=Math.round(size*.64);
   return `<span class="sq" style="background:${color};width:${size}px;height:${size}px;border-radius:${Math.round(size*.26)}px"><svg viewBox="0 0 24 24" width="${g}" height="${g}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]||''}</svg></span>`;}
-const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes','#ff453a',1],['notes','notes','Notes','#ff9500',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
+const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes','#ff453a',1],['notes','notes','Notes','#ff9500',1],['mindmap','mind','Mind map','#ff2d55',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
 
 async function api(p,body){
   const r=await fetch(p,body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -1259,7 +1260,7 @@ async function go(k,silent){
   if(!silent){STATE.view=k;STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
   try{
     if(k==='today')await vToday(m);else if(k==='cards')await vCards(m);else if(k==='quiz')await vQuiz(m);
-    else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);
+    else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);else if(k==='mindmap')await vMind(m);
     else if(k==='focus')await vFocus(m);else if(k==='stats')await vStats(m);else if(k==='notes')await vNotes(m);else if(k==='settings')await vSettings(m);else if(k.startsWith('doc:'))await vDoc(m,k.slice(4));
     if(silent)m.scrollTop=top;
   }catch(e){if(e.message!=='signed out')m.innerHTML='<div class="glass card">Error: '+esc(e.message)+'</div>';}
@@ -1336,6 +1337,15 @@ function richDoc(host,text,key,pdfTitle){
   host.querySelector('[data-x="pdf"]').onclick=()=>printDoc(pdfTitle||title||key,html);
   const q=host.querySelector('.docsearch');q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
   q.oninput=()=>{const v=q.value.trim().toLowerCase();host.querySelectorAll('.secs>*').forEach(el=>{const hit=!v||el.textContent.toLowerCase().includes(v);el.style.display=hit?'':'none';if(v&&hit&&el.tagName==='DETAILS')el.open=true;});};}
+/* ---------- Mind map (Nov 30, his ask): any notes/*mindmap*.md file, shown as comparison cards ---------- */
+async function vMind(m){
+  const list=(await api('/api/notes')).filter(n=>/mind[ _-]?map/i.test(n));
+  if(!list.length){m.innerHTML='<div class="view"><h1 class="page">Mind map</h1><div class="glass card lbl">Create a note whose file name contains "mindmap" (e.g. notes/my-mindmap.md) with one ## section per family of look-alike topics, each with a comparison table.</div></div>';return;}
+  STATE.mind=list.includes(STATE.mind)?STATE.mind:list[0];
+  m.innerHTML=`<div class="view"><h1 class="page">Mind map</h1><div class="sub">🧠 Compare look-alike topics: learn the shared base once, then only the differences.</div>${list.length>1?`<div class="row">${list.map(n=>`<button class="chip mm ${n===STATE.mind?'on':''}" data-p="${esc(n)}">${esc(n.replace('notes/','').replace(/\.md$/,''))}</button>`).join('')}</div>`:''}<div id="rd"></div></div>`;
+  m.querySelectorAll('.mm').forEach(b=>b.onclick=()=>{STATE.mind=b.dataset.p;vMind(m);});
+  const t=await api('/api/file?path='+encodeURIComponent(STATE.mind));
+  richDoc($('#rd'),t,STATE.mind,'Mind map');}
 async function vDoc(m,rel,title){const t=await api('/api/file?path='+encodeURIComponent(rel));
   m.innerHTML=`<div class="view">${title?'<h1 class="page">'+esc(title)+'</h1>':''}<div class="sub">📁 ${esc(rel)}</div><div id="rd"></div></div>`;
   richDoc($('#rd'),t,rel,title||rel.replace(/^.*\//,'').replace(/\.md$/,''));}
