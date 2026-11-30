@@ -1008,9 +1008,21 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .agrow>summary::-webkit-details-marker{display:none}.agrow>summary:hover{background:var(--hl)}
 .pbadge{font-size:11.5px;font-weight:800;text-align:center;padding:3px 0;border-radius:8px;background:var(--card2)}
 .pbadge.p1{background:rgba(255,69,58,.2);color:#ff6961}.pbadge.p2{background:rgba(48,209,88,.18);color:#30d158}.pbadge.p3{background:rgba(10,132,255,.2);color:#64a8ff}
-.agtime{font-size:12.5px;color:var(--mut)}.agplan{font-size:14px;font-weight:600}
-.aghow{padding:4px 10px 12px 62px;font-size:13.5px;line-height:1.55;color:var(--text)}
-.agrow.p1{border-left:3px solid #ff453a;padding-left:4px}
+.agrow>summary{grid-template-columns:70px 230px 1fr}
+.agtime{font-size:12.5px;color:var(--text);background:var(--card2);padding:4px 10px;border-radius:20px;justify-self:start}
+.agplan{font-size:15px;font-weight:700;line-height:1.4}
+.agplan strong{color:var(--acc)}
+.aghow{margin:2px 10px 14px 88px;padding:0;list-style:none;counter-reset:st;display:flex;flex-direction:column;gap:7px}
+.aghow li{counter-increment:st;position:relative;padding:8px 12px 8px 40px;border-radius:10px;background:var(--card2);font-size:13.5px;line-height:1.6}
+.aghow li::before{content:counter(st);position:absolute;left:10px;top:8px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;background:var(--acc);color:#fff}
+.aghow strong{color:#ffd60a}[data-theme=light] .aghow strong{color:#b25000}
+.aghow code{background:rgba(94,92,230,.25);padding:1px 6px;border-radius:5px}
+.hc{display:inline-block;padding:0 7px;border-radius:12px;font-size:12px;font-weight:700;margin:0 1px;white-space:nowrap}
+.hc-time{background:rgba(10,132,255,.22);color:#64a8ff}.hc-dur{background:rgba(255,159,10,.2);color:#ffb340}
+.hc-speed{background:rgba(191,90,242,.22);color:#d18cff}.hc-log{background:rgba(48,209,88,.18);color:#30d158}
+.hc-log code{background:transparent;color:inherit}
+.agrow.p1{border-left:4px solid #ff453a;padding-left:4px;background:linear-gradient(90deg,rgba(255,69,58,.08),transparent 40%)}
+.agrow.p2{border-left:4px solid #30d158;padding-left:4px}.agrow.p3{border-left:4px solid #0a84ff;padding-left:4px}
 .tipcard{width:520px;text-align:left}.tipcard .popicon,.tipcard .poptitle{text-align:center}
 .tiprow{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)}.tiphead{font-size:12px;font-weight:700;color:var(--mut);margin-bottom:3px}.tiptext{font-size:14px;line-height:1.5}
 .tipbar{max-width:640px;margin:14px auto 0;display:flex;align-items:center;gap:12px;font-size:14px;line-height:1.45}.tipbar #tipline{flex:1}
@@ -1585,8 +1597,20 @@ async function vToday(m){
   const ws=d.week_stats;
   let ag={rows:[]};try{ag=await api('/api/agenda?date='+ld(now));}catch(e){}
   const pcls=p=>/1/.test(p)?'p1':/2/.test(p)?'p2':/3/.test(p)?'p3':'p0';
+  const pemo=p=>/1/.test(p)?'🔥':/2/.test(p)?'💪':/3/.test(p)?'📚':'🔔';
+  /* "How exactly" → numbered steps with highlighted times, durations, speeds and log lines (nothing trimmed) */
+  const howSteps=h=>{
+    /* split on " · " and ". Then/Before/After/Log", but never inside `code` spans */
+    const marked2=h.split('`').map((seg,k)=>k%2?seg:seg.replace(/\s+·\s+/g,'\u0001').replace(/\.\s+(Then|Before|After|Log)\b/g,'.\u0001$1')).join('`');
+    const parts=marked2.split('\u0001').map(x=>x.trim()).filter(Boolean);
+    return parts.map(p=>{let x=mdi(p);
+      x=x.replace(/\b(\d{1,2}:\d{2})(\s*[–-]\s*\d{1,2}:\d{2})?/g,'<span class="hc hc-time">🕒 $1$2</span>');
+      x=x.replace(/\b(\d+(?:\.\d+)?)\s?(min|mins|h|hours?)\b/g,'<span class="hc hc-dur">⏱️ $1 $2</span>');
+      x=x.replace(/\b(\d(?:\.\d+)?×)/g,'<span class="hc hc-speed">⚡ $1</span>');
+      x=x.replace(/\bLog\s+(<code>[^<]*<\/code>)/g,'<span class="hc hc-log">📒 Log $1</span>');
+      return `<li>${x}</li>`;}).join('');};
   const agenda=`<div class="glass card agenda"><div class="row between" style="margin-top:0"><h3 style="margin:0">📋 Today's agenda</h3><span class="lbl">${ag.source==='nudge'?'🌙 from last night’s nudge':'🗓️ from this week’s plan'} · ${now.toDateString()}</span></div>
-    ${ag.rows.length?ag.rows.map((r,i)=>`<details class="agrow ${pcls(r.p)}" ${/1/.test(r.p)&&i<3?'open':''}><summary><span class="pbadge ${pcls(r.p)}">${esc(r.p.replace(/[*]/g,'')||'•')}</span><span class="agtime">${mdi(r.time)}</span><span class="agplan">${mdi(r.plan)}</span></summary>${r.how?`<div class="aghow">${mdi(r.how)}</div>`:''}</details>`).join(''):'<div class="lbl">No plan rows for today in 06 yet. The nightly nudge writes tomorrow’s plan there.</div>'}</div>`;
+    ${ag.rows.length?ag.rows.map((r,i)=>`<details class="agrow ${pcls(r.p)}" ${/1/.test(r.p)&&i<3?'open':''}><summary><span class="pbadge ${pcls(r.p)}">${pemo(r.p)} ${esc(r.p.replace(/[*]/g,'')||'•')}</span><span class="agtime">🕒 ${mdi(r.time.replace(/[*]/g,''))}</span><span class="agplan">${mdi(r.plan)}</span></summary>${r.how?`<ol class="aghow">${howSteps(r.how)}</ol>`:''}</details>`).join(''):'<div class="lbl">No plan rows for today in 06 yet. The nightly nudge writes tomorrow’s plan there.</div>'}</div>`;
   m.innerHTML=`<div class="view">
    <div class="hero glass" data-go="focus" title="Open the focus timer"><div><div class="lbl">${now.toDateString()}</div><h1>${greet}, ${esc(S.name)}</h1>
      <div class="lbl">Study target today <b>${target}h</b> · focused so far <b>${fh.toFixed(2)}h</b></div></div>

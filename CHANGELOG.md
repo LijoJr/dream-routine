@@ -44,3 +44,4 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 
 ## v2.2.0 — 2026-11-30
 - feat: 📋 Today's agenda on the Today page — shows the nightly nudge's `### 📅 Plan — <date>` table from `06-Weekly-Log.md`, or falls back to today's rows of the week's schedule table (dated rows + daily / weekday / weekend rows); P1 rows open by default, tap a row for "How exactly"
+- style: agenda "How exactly" becomes numbered step cards (nothing trimmed) with colour chips for 🕒 times, ⏱️ durations, ⚡ speeds and 📒 log lines; P1/P2/P3 colour edges + 🔥💪📚 badges; bold text highlighted
