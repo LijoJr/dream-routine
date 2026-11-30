@@ -95,6 +95,62 @@ def writable(rel):
     return os.path.basename(rel) == "FINDINGS.md" or (rel.startswith("notes/") and rel.endswith(".md"))
 
 
+def _md_table_rows(lines, start):
+    """Parse a markdown table beginning at/after `start`; returns (header, rows)."""
+    i = start
+    while i < len(lines) and not lines[i].lstrip().startswith("|"):
+        i += 1
+    header, rows = [], []
+    while i < len(lines) and lines[i].lstrip().startswith("|"):
+        cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+        if not header:
+            header = [c.lower() for c in cells]
+        elif not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+            rows.append(cells)
+        i += 1
+    return header, rows
+
+
+def today_agenda(date_str=None):
+    """Today's rows from the newest week in 06-Weekly-Log.md.
+    1) a '### 📅 Plan — Tue Dec 1' table written by the nightly nudge, else
+    2) rows of the week's schedule table whose Time cell names today (or 'daily'/'weekdays'/weekend)."""
+    d = datetime.date.fromisoformat(date_str) if date_str else datetime.date.today()
+    mon, dow = d.strftime("%b"), d.strftime("%a")
+    day_re = re.compile(rf"\b{mon}\w*\.?\s+{d.day}\b(?!\d)", re.I)
+    text = read("06-Weekly-Log.md")
+    parts = re.split(r"(?m)^## Week ", text)
+    if len(parts) < 2:
+        return {"date": d.isoformat(), "source": "", "rows": []}
+    lines = ("## Week " + parts[1]).splitlines()
+
+    def pack(h, cells):
+        g = lambda *names: next((cells[i] for i, x in enumerate(h) if any(n in x for n in names) and i < len(cells)), "")
+        return {"p": g("p"), "time": g("time", "when"), "plan": g("plan", "task", "block"), "how": g("how", "detail")}
+
+    for i, ln in enumerate(lines):
+        if ln.startswith("#") and "plan" in ln.lower() and day_re.search(ln):
+            h, rows = _md_table_rows(lines, i + 1)
+            if rows:
+                return {"date": d.isoformat(), "source": "nudge", "title": ln.lstrip("# ").strip(),
+                        "rows": [pack(h, r) for r in rows]}
+    out = []
+    weekend = d.weekday() >= 5
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("|") and (i == 0 or not lines[i - 1].lstrip().startswith("|")):
+            h, rows = _md_table_rows(lines, i)
+            if not any("time" in x for x in h):
+                continue
+            for r in rows:
+                row = pack(h, r)
+                t = row["time"].lower()
+                hit = day_re.search(row["time"]) or re.search(rf"\b{dow}\b", row["time"], re.I) and not re.search(r"\b[a-z]{3}\s+\d{1,2}\b", t)
+                hit = hit or "daily" in t or (not weekend and "weekday" in t) or (weekend and "weekend" in t)
+                if hit:
+                    out.append(row)
+    return {"date": d.isoformat(), "source": "week", "rows": out}
+
+
 def parse_tips():
     """Dream App/tips/tips.md -> [{"name": section, "tips": [...]}]. Missing file -> []."""
     path = os.path.join(APP_DIR, "tips", "tips.md")
@@ -648,6 +704,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(parse_quiz(q.get("path", [""])[0]))
             if p == "/api/labs":
                 return self._json(scan_labs())
+            if p == "/api/agenda":
+                return self._json(today_agenda(q.get("date", [None])[0]))
             if p == "/api/tips":
                 return self._json(parse_tips())
             if p == "/api/notes":
@@ -945,6 +1003,14 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .srow:hover{background:var(--hl);transform:translateX(4px)}
 .stat .sq,.stat .ringwrap,.stat .bigemo{transition:transform .25s}.glass.card:hover .sq,.glass.card:hover .ringwrap,.glass.card:hover .bigemo{transform:scale(1.08) rotate(-3deg)}
 @media (prefers-reduced-motion:reduce){.glass.card,.hero,details.sec,.mcard,.chip,.nav,.srow{transition:none!important;transform:none!important}}
+.agenda{margin-bottom:14px}.agrow{border-top:1px solid var(--line);padding:2px 0}.agrow:first-of-type{border-top:0}
+.agrow>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:44px 210px 1fr;gap:12px;align-items:center;padding:10px 6px;border-radius:10px}
+.agrow>summary::-webkit-details-marker{display:none}.agrow>summary:hover{background:var(--hl)}
+.pbadge{font-size:11.5px;font-weight:800;text-align:center;padding:3px 0;border-radius:8px;background:var(--card2)}
+.pbadge.p1{background:rgba(255,69,58,.2);color:#ff6961}.pbadge.p2{background:rgba(48,209,88,.18);color:#30d158}.pbadge.p3{background:rgba(10,132,255,.2);color:#64a8ff}
+.agtime{font-size:12.5px;color:var(--mut)}.agplan{font-size:14px;font-weight:600}
+.aghow{padding:4px 10px 12px 62px;font-size:13.5px;line-height:1.55;color:var(--text)}
+.agrow.p1{border-left:3px solid #ff453a;padding-left:4px}
 .tipcard{width:520px;text-align:left}.tipcard .popicon,.tipcard .poptitle{text-align:center}
 .tiprow{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)}.tiphead{font-size:12px;font-weight:700;color:var(--mut);margin-bottom:3px}.tiptext{font-size:14px;line-height:1.5}
 .tipbar{max-width:640px;margin:14px auto 0;display:flex;align-items:center;gap:12px;font-size:14px;line-height:1.45}.tipbar #tipline{flex:1}
@@ -1517,6 +1583,10 @@ async function vToday(m){
   const ms=(S.milestones||[]).map(x=>{const dt=new Date(x.date+'T00:00:00'),days=Math.ceil((dt-today0)/864e5);
     return `<div class="glass card stat" data-go="settings" title="Edit milestones in Settings"><div class="ringwrap">${ring(Math.max(0,1-days/60),days<=7?'var(--warn)':'var(--acc)')}<div class="ringval">${days}<small>d</small></div></div><div><div class="lbl">${esc(x.label)}</div><div class="strong">${dt.toDateString()}</div></div></div>`;}).join('');
   const ws=d.week_stats;
+  let ag={rows:[]};try{ag=await api('/api/agenda?date='+ld(now));}catch(e){}
+  const pcls=p=>/1/.test(p)?'p1':/2/.test(p)?'p2':/3/.test(p)?'p3':'p0';
+  const agenda=`<div class="glass card agenda"><div class="row between" style="margin-top:0"><h3 style="margin:0">📋 Today's agenda</h3><span class="lbl">${ag.source==='nudge'?'🌙 from last night’s nudge':'🗓️ from this week’s plan'} · ${now.toDateString()}</span></div>
+    ${ag.rows.length?ag.rows.map((r,i)=>`<details class="agrow ${pcls(r.p)}" ${/1/.test(r.p)&&i<3?'open':''}><summary><span class="pbadge ${pcls(r.p)}">${esc(r.p.replace(/[*]/g,'')||'•')}</span><span class="agtime">${mdi(r.time)}</span><span class="agplan">${mdi(r.plan)}</span></summary>${r.how?`<div class="aghow">${mdi(r.how)}</div>`:''}</details>`).join(''):'<div class="lbl">No plan rows for today in 06 yet. The nightly nudge writes tomorrow’s plan there.</div>'}</div>`;
   m.innerHTML=`<div class="view">
    <div class="hero glass" data-go="focus" title="Open the focus timer"><div><div class="lbl">${now.toDateString()}</div><h1>${greet}, ${esc(S.name)}</h1>
      <div class="lbl">Study target today <b>${target}h</b> · focused so far <b>${fh.toFixed(2)}h</b></div></div>
@@ -1526,6 +1596,7 @@ async function vToday(m){
     <div class="glass card stat clickable" id="c-mist">${ic('target','#ff453a',40)}<div><div class="lbl">Open mistakes</div><div class="strong xl">${d.open_mistakes}</div></div></div>
     <div class="glass card stat" data-go="doc:04-90-Day-Plan.md" title="Open the plan">${ic('check','#30d158',40)}<div><div class="lbl">#1 hit this week</div><div class="strong xl">${ws.hit}/${ws.logged}</div></div></div>
     <div class="glass card stat" data-go="stats" title="Open Statistics">${ic('trend','#0a84ff',40)}<div><div class="lbl">Study logged this week</div><div class="strong xl">${ws.hours}h</div></div></div></div>
+   ${agenda}
    <div class="two"><div>
      <div class="glass card" id="focusmini" data-go="focus"></div>
      <div class="glass card"><h3>Log today</h3>

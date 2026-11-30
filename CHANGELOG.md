@@ -41,3 +41,6 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 ## v2.1.0 — 2026-11-29
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
+
+## v2.2.0 — 2026-11-30
+- feat: 📋 Today's agenda on the Today page — shows the nightly nudge's `### 📅 Plan — <date>` table from `06-Weekly-Log.md`, or falls back to today's rows of the week's schedule table (dated rows + daily / weekday / weekend rows); P1 rows open by default, tap a row for "How exactly"
