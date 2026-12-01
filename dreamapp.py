@@ -1048,6 +1048,7 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 [data-theme=light] .mapscroll{background:rgba(0,0,0,.02)}
 #tfloat{position:fixed;right:22px;bottom:22px;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
 #tfloat[hidden]{display:none!important}
+#tfloat{cursor:grab;touch-action:none;user-select:none}#tfloat.dragging{cursor:grabbing;opacity:.9;box-shadow:0 18px 44px rgba(0,0,0,.5)}
 #tfloat .tf-main{display:flex;align-items:center;gap:10px;cursor:pointer}.tf-emo{font-size:22px}
 #tfloat .tf-time{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
 #tfloat .tf-lbl{font-size:11.5px;color:var(--mut);max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1382,44 +1383,55 @@ async function vMind(m){
   const t=await api('/api/file?path='+encodeURIComponent(STATE.mind));
   const tree=mindTree(t);
   if(tree){const mv=document.createElement('div');mv.className='glass card mapviz';
-    mv.innerHTML=`<div class="row between" style="margin-top:0"><h3 style="margin:0">🗺️ Visual map</h3><span><button class="ghost" data-z="-1">➖</button> <button class="ghost" data-z="0">🔄 Fit</button> <button class="ghost" data-z="1">➕</button></span></div><div class="mapscroll">${mindSvg(tree)}</div>`;
+    mv.innerHTML=`<div class="row between" style="margin-top:0"><h3 style="margin:0">🗺️ Visual map <span class="lbl" style="font-weight:500">· tap a box to open its next level</span></h3><span><button class="ghost" data-mx="open">📂 Open all</button> <button class="ghost" data-mx="close">📁 Close all</button> <button class="ghost" data-z="-1">➖</button> <button class="ghost" data-z="0">🔄 Fit</button> <button class="ghost" data-z="1">➕</button></span></div><div class="mapscroll"></div>`;
     $('#rd').before(mv);
-    const svg=mv.querySelector('svg'),W=+svg.getAttribute('width');let z=1;
-    const fit=()=>{const avail=mv.querySelector('.mapscroll').clientWidth-10;z=Math.min(1,avail/W);svg.style.width=(W*z)+'px';svg.style.height='auto';};
-    fit();mv.querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{const d=+b.dataset.z;if(!d)return fit();z=Math.max(.3,Math.min(2,z+d*.15));svg.style.width=(W*z)+'px';svg.style.height='auto';});}
+    const box=mv.querySelector('.mapscroll');let z=null;
+    const all=(n,f)=>{f(n);n.k.forEach(c=>all(c,f));};
+    const draw=()=>{box.innerHTML=mindSvg(tree);const svg=box.querySelector('svg'),W=+svg.getAttribute('width');
+      if(z===null)z=Math.min(1,(box.clientWidth-10)/W);svg.style.width=(W*z)+'px';svg.style.height='auto';
+      svg.querySelectorAll('[data-nid]').forEach(g=>g.onclick=()=>{let hit=null;all(tree,n=>{if(String(n.id)===g.dataset.nid)hit=n;});
+        if(hit&&hit.k.length){hit.open=!hit.open;if(!hit.open)all(hit,n=>{n.open=false;});draw();}});};
+    draw();
+    mv.querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{const d=+b.dataset.z;const svg=box.querySelector('svg'),W=+svg.getAttribute('width');
+      z=d?Math.max(.3,Math.min(2,z+d*.15)):Math.min(1,(box.clientWidth-10)/W);svg.style.width=(W*z)+'px';svg.style.height='auto';});
+    mv.querySelector('[data-mx="open"]').onclick=()=>{all(tree,n=>{n.open=true;});z=null;draw();};
+    mv.querySelector('[data-mx="close"]').onclick=()=>{all(tree,n=>{n.open=false;});tree.open=true;z=null;draw();};}
   richDoc($('#rd'),t,STATE.mind,'Mind map');}
 /* parse the first "## …map…" section's nested "- " list into a tree */
 function mindTree(md){
   const lines=md.split('\n');let i=lines.findIndex(l=>/^##\s/.test(l)&&/map/i.test(l));if(i<0)return null;
-  const root={t:'Map',k:[]},stack=[{lvl:-1,n:root}];
+  let nid=0;const root={t:'Map',k:[],id:nid++,open:true},stack=[{lvl:-1,n:root}];
   for(i=i+1;i<lines.length&&!/^##\s/.test(lines[i]);i++){
     const mm=lines[i].match(/^(\s*)[-*]\s+(.*)$/);if(!mm)continue;
-    const lvl=Math.floor(mm[1].replace(/\t/g,'  ').length/2),node={t:mm[2].replace(/\*\*|`/g,'').trim(),k:[]};
+    const lvl=Math.floor(mm[1].replace(/\t/g,'  ').length/2),node={t:mm[2].replace(/\*\*|`/g,'').trim(),k:[],id:nid++,open:false};
     while(stack.length>1&&stack[stack.length-1].lvl>=lvl)stack.pop();
     stack[stack.length-1].n.k.push(node);stack.push({lvl,n:node});}
   if(!root.k.length)return null;
-  return root.k.length===1?root.k[0]:root;}
+  const top=root.k.length===1?root.k[0]:root;top.open=true;return top;}
 function wrapTxt(s,w){const out=[];let cur='';s.split(' ').forEach(word=>{if(cur&&(cur+' '+word).length>w){out.push(cur);cur=word;}else cur=cur?cur+' '+word:word;});if(cur)out.push(cur);return out;}
 /* left-to-right tree like a classic mind map: coloured branches, curved links, yellow leaves */
 function mindSvg(tree){
   const COLW=330,CH=7.9,PAD=12,GAP=12,LH=17,PAL=['#5b8def','#2ec4b6','#f4a259','#bc6ff1','#ef476f','#06d6a0','#e6b800','#64a8ff'];
   let y=10,maxX=0;const nodes=[],edges=[];
+  /* only OPEN nodes show their children; a closed node with children shows "▸ N" and opens one level per click */
   const place=(n,depth,color)=>{
+    const kids=n.open?n.k:[];
     const maxc=depth===0?24:n.k.length?30:36;
-    n.lines=wrapTxt(n.t,maxc);n.h=n.lines.length*LH+PAD;
+    n.lines=wrapTxt(n.t+(n.k.length&&!n.open?`  ▸ ${n.k.length}`:''),maxc);n.h=n.lines.length*LH+PAD;
     n.w=Math.max(...n.lines.map(l=>l.length))*CH+28;n.x=10+depth*COLW;n.depth=depth;n.color=color;
-    if(!n.k.length){n.y=y+n.h/2;y+=n.h+GAP;}
-    else{n.k.forEach((c,i)=>place(c,depth+1,depth===0?PAL[i%PAL.length]:color));n.y=(n.k[0].y+n.k[n.k.length-1].y)/2;}
-    maxX=Math.max(maxX,n.x+n.w);nodes.push(n);n.k.forEach(c=>edges.push([n,c]));};
+    if(!kids.length){n.y=y+n.h/2;y+=n.h+GAP;}
+    else{kids.forEach((c,i)=>place(c,depth+1,depth===0?PAL[i%PAL.length]:color));n.y=Math.max(y-(y-kids[0].y),(kids[0].y+kids[kids.length-1].y)/2);}
+    maxX=Math.max(maxX,n.x+n.w);nodes.push(n);kids.forEach(c=>edges.push([n,c]));};
   place(tree,0,'#7c6cff');
   const W=Math.ceil(maxX+20),H=Math.ceil(y+10);
   const ed=edges.map(([a,b])=>{const x1=a.x+a.w,y1=a.y,x2=b.x,y2=b.y,mx=(x1+x2)/2;
     return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${b.color}" stroke-width="2.2" opacity=".85"/>`;}).join('');
-  const dots=nodes.filter(n=>n.k.length).map(n=>`<circle cx="${n.x+n.w}" cy="${n.y}" r="5" fill="#fff" stroke="${n.depth===0?'#7c6cff':n.color}" stroke-width="2.5"/>`).join('');
-  const nd=nodes.map(n=>{const leaf=!n.k.length;const fill=n.depth===0?'#7c6cff':leaf?'#ffe7a3':n.color;const tc=leaf?'#3a2f00':'#ffffff';
-    return `<g><title>${esc(n.t)}</title><rect x="${n.x}" y="${n.y-n.h/2}" width="${n.w}" height="${n.h}" rx="10" fill="${fill}" stroke="${leaf?n.color:'none'}" stroke-width="1.6"/>`+
+  const dots=nodes.filter(n=>n.k.length&&n.open).map(n=>`<circle cx="${n.x+n.w}" cy="${n.y}" r="5" fill="#fff" stroke="${n.depth===0?'#7c6cff':n.color}" stroke-width="2.5"/>`).join('');
+  const nd=nodes.map(n=>{const leaf=!n.k.length,closed=n.k.length&&!n.open;
+    const fill=n.depth===0?'#7c6cff':leaf?'#ffe7a3':n.color;const tc=leaf?'#3a2f00':'#ffffff';
+    return `<g data-nid="${n.id}" style="cursor:${leaf?'default':'pointer'}"><title>${esc(n.t)}${closed?' — click to open':n.k.length?' — click to close':''}</title><rect x="${n.x}" y="${n.y-n.h/2}" width="${n.w}" height="${n.h}" rx="10" fill="${fill}" stroke="${leaf?n.color:closed?'#ffffff':'none'}" stroke-width="${closed?2:1.6}" ${closed?'stroke-dasharray="5 4"':''}/>`+
       n.lines.map((l,i)=>`<text x="${n.x+14}" y="${n.y-n.h/2+PAD/2+13+i*LH}" font-size="${n.depth===0?14.5:13}" font-weight="${n.depth<2||n.k.length?700:500}" fill="${tc}">${esc(l)}</text>`).join('')+'</g>';}).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="font-family:inherit;display:block">${ed}${nd}${dots}</svg>`;}
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="font-family:inherit;display:block;user-select:none">${ed}${nd}${dots}</svg>`;}
 async function vDoc(m,rel,title){const t=await api('/api/file?path='+encodeURIComponent(rel));
   m.innerHTML=`<div class="view">${title?'<h1 class="page">'+esc(title)+'</h1>':''}<div class="sub">📁 ${esc(rel)}</div><div id="rd"></div></div>`;
   richDoc($('#rd'),t,rel,title||rel.replace(/^.*\//,'').replace(/\.md$/,''));}
@@ -1513,7 +1525,16 @@ let _floatKey='';
 function updFloat(force){
   if(!S||$('#app').hidden){const f0=$('#tfloat');if(f0)f0.hidden=true;_floatKey='';return;}
   let f=$('#tfloat');
-  if(!f){f=document.createElement('div');f.id='tfloat';f.className='glass';document.body.appendChild(f);}
+  if(!f){f=document.createElement('div');f.id='tfloat';f.className='glass';document.body.appendChild(f);
+    /* drag anywhere (Dec 1, his ask); position remembered */
+    const place=(x,y)=>{x=Math.max(6,Math.min(window.innerWidth-f.offsetWidth-6,x));y=Math.max(6,Math.min(window.innerHeight-f.offsetHeight-6,y));
+      f.style.left=x+'px';f.style.top=y+'px';f.style.right='auto';f.style.bottom='auto';return {x,y};};
+    try{const p=JSON.parse(localStorage.getItem('dr_float')||'null');if(p)setTimeout(()=>place(p.x,p.y),0);}catch(e){}
+    let drag=null;
+    f.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;const r=f.getBoundingClientRect();drag={dx:e.clientX-r.left,dy:e.clientY-r.top,sx:e.clientX,sy:e.clientY,moved:false,pid:e.pointerId};});
+    f.addEventListener('pointermove',e=>{if(!drag)return;if(!drag.moved&&Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)<5)return;if(!drag.moved){try{f.setPointerCapture(drag.pid);}catch(_){}}drag.moved=true;f.classList.add('dragging');place(e.clientX-drag.dx,e.clientY-drag.dy);});
+    f.addEventListener('pointerup',()=>{if(!drag)return;if(drag.moved){const r=f.getBoundingClientRect();try{localStorage.setItem('dr_float',JSON.stringify({x:r.left,y:r.top}));}catch(e){}f._justDragged=true;setTimeout(()=>{f._justDragged=false;},50);}drag=null;f.classList.remove('dragging');});
+    window.addEventListener('resize',()=>{if(f.style.left){const r=f.getBoundingClientRect();place(r.left,r.top);}});}
   if(STATE.view==='focus'){f.hidden=true;_floatKey='';return;}
   f.hidden=false;
   const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
@@ -1528,7 +1549,7 @@ function updFloat(force){
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
   f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
   f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
-    if(a==='open')return go('focus');
+    if(a==='open'){if(f._justDragged)return;return go('focus');}
     if(a==='start'){T.mode='timer';T.session=1;beginWork();}
     else if(a==='go')startWaiting();
     else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}

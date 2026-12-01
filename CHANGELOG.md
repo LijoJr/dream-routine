@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.5.0 — 2026-12-01
+- feat: 🗺️ mind map opens one level per click — starts with root + main branches; a closed box shows "▸ N" with a dashed border; tap to open only its direct children, tap again to close; 📂 Open all / 📁 Close all; no text selection while clicking
+- feat: 🪟 floating timer can be dragged anywhere; position remembered and kept inside the window
+- content: AZ-700 map rebuilt from the KodeKloud course — 5 exam domains → 30 modules (with lesson numbers) → key concepts and exam facts
+
 ## v2.4.0 — 2026-12-01
 - feat: 🟡 "Partly" flashcard grade (key 3) — card stays in its box and comes back tomorrow; new "🟡 Partly (N)" filter; "partly last time" badge
 - feat: ⌨️ Focus timer settings accept typed numbers (Enter or click away to apply), ± buttons still work
