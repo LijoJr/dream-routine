@@ -42,6 +42,16 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.4.0 — 2026-12-01
+- feat: 🟡 "Partly" flashcard grade (key 3) — card stays in its box and comes back tomorrow; new "🟡 Partly (N)" filter; "partly last time" badge
+- feat: ⌨️ Focus timer settings accept typed numbers (Enter or click away to apply), ± buttons still work
+- tips: new "🧠 Recall (things I keep forgetting)" section shows one item on every sign-in
+
+## v2.3.0 — 2026-12-01
+- feat: 🧠 Quiz cards show status — 🆕 Not attempted · 🔴 last < 70% · 🟡 70–84% · ✅ 85%+ — plus attempts, best score and last date; filters and a "🎯 Focus first" order (wrong-answer bank, then new, then lowest scores); button says ▶️ Start or 🔁 Retry
+- feat: ⏱️ extend a focus session with ➕ 5 / ➕ 10 min (Focus page) or +5 (floater); a toast warns at 5 min left; extended minutes are saved to Statistics
+- feat: 🪟 floating mini timer bottom-right on every page except Focus: live time, session/break label, ▶ ⏸ +5 and start-waiting buttons, click to open Focus; glows orange in the last 5 minutes
+
 ## v2.2.0 — 2026-11-30
 - feat: 📋 Today's agenda on the Today page — shows the nightly nudge's `### 📅 Plan — <date>` table from `06-Weekly-Log.md`, or falls back to today's rows of the week's schedule table (dated rows + daily / weekday / weekend rows); P1 rows open by default, tap a row for "How exactly"
 - feat: 🗺️ visual mind map — the first "## …map…" section of each mind-map note is drawn as a left-to-right tree (coloured branches, curved links, yellow leaves) with ➖ 🔄 ➕ zoom; per-exam selector chips

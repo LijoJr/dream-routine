@@ -501,6 +501,7 @@ def cards_with_progress():
         p = prog.get(c["id"], {})
         c["box"] = p.get("box", 1)
         c["due_now"] = p.get("due", "0000-00-00") <= today
+        c["last"] = p.get("last", "")
         out.append(c)
     return out
 
@@ -511,9 +512,12 @@ def grade_card(cid, result):
     if result == "knew":
         p["box"] = min(5, p.get("box", 1) + 1)
         days = max(1, INTERVAL[p["box"]])
+    elif result == "partial":  # 🟡 partly knew (Dec 1, his ask): same box, back tomorrow
+        p["box"], p["partial"], days = p.get("box", 1), p.get("partial", 0) + 1, 1
     else:
         p["box"], p["miss"], days = 1, p.get("miss", 0) + 1, 1
     p["seen"] = p.get("seen", 0) + 1
+    p["last"] = result if result in ("knew", "partial") else "miss"
     p["due"] = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
     prog[cid] = p
     write(A("flashcards/_progress.json"), json.dumps(prog, indent=1))
@@ -696,9 +700,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"cards": cards_with_progress()})
             if p == "/api/quizzes":
                 out = []
+                hist = {}  # basename -> list of (when, score, total) from _results.md
+                for ln in read(A("quizzes/_results.md")).splitlines():
+                    mres = re.match(r"^- (\S+ \S+) \| (.+?) \| (\d+)/(\d+)", ln)
+                    if mres:
+                        hist.setdefault(os.path.basename(mres.group(2).strip()), []).append(
+                            (mres.group(1), int(mres.group(3)), int(mres.group(4))))
                 for r in sorted(md_files(A("quizzes")), key=lambda r: (not os.path.basename(r).startswith("wrong-"), r)):
                     z = parse_quiz(r)
-                    out.append({"rel": r, "title": z["title"], "count": len(z["questions"])})
+                    h = hist.get(os.path.basename(r), [])
+                    pct = lambda t: round(100 * t[1] / t[2]) if t[2] else 0
+                    out.append({"rel": r, "title": z["title"], "count": len(z["questions"]),
+                                "attempts": len(h), "last": pct(h[-1]) if h else None,
+                                "last_when": h[-1][0] if h else "", "best": max(map(pct, h)) if h else None})
                 return self._json(out)
             if p == "/api/quiz":
                 return self._json(parse_quiz(q.get("path", [""])[0]))
@@ -1032,6 +1046,24 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .doctitle{font-size:20px;font-weight:700;margin:4px 0 10px}
 .mapviz{margin:10px 0 14px}.mapscroll{overflow:auto;max-height:78vh;margin-top:10px;padding:6px;border-radius:12px;background:rgba(255,255,255,.03)}
 [data-theme=light] .mapscroll{background:rgba(0,0,0,.02)}
+#tfloat{position:fixed;right:22px;bottom:22px;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+#tfloat[hidden]{display:none!important}
+#tfloat .tf-main{display:flex;align-items:center;gap:10px;cursor:pointer}.tf-emo{font-size:22px}
+#tfloat .tf-time{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+#tfloat .tf-lbl{font-size:11.5px;color:var(--mut);max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tfloat .tf-btns{display:flex;gap:6px}#tfloat .tf-btns button{padding:7px 11px;border-radius:12px;font-size:13px;font-weight:700}
+#tfloat.run{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}#tfloat.brk{border-color:rgba(48,209,88,.6)}
+#tfloat.last5{border-color:#ff9f0a;box-shadow:0 0 0 3px rgba(255,159,10,.25),0 12px 32px rgba(0,0,0,.35)}
+#tfloat .hot,.hotext{background:linear-gradient(180deg,#ffb340,#ff9f0a)!important;color:#1d1d1f!important;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{transform:scale(1.06)}}
+.fab{bottom:110px}
+.partbtn{background:linear-gradient(180deg,#ffe066,#ffd60a)!important;color:#1d1d1f!important}
+.stepin{width:64px;text-align:center;font-size:18px;font-weight:700;padding:4px 6px;border-radius:10px}
+.qbadge{font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:20px;white-space:nowrap}
+.qb-new{background:rgba(10,132,255,.2);color:#64a8ff}.qb-low{background:rgba(255,69,58,.2);color:#ff6961}
+.qb-mid{background:rgba(255,214,10,.2);color:#ffd60a}.qb-good{background:rgba(48,209,88,.18);color:#30d158}
+.qcard{border-top:3px solid transparent}.qcard.qs-new{border-top-color:#0a84ff}.qcard.qs-low{border-top-color:#ff453a}.qcard.qs-mid{border-top-color:#ffd60a}.qcard.qs-good{border-top-color:#30d158;opacity:.85}
+.qgo{margin-top:12px;font-size:13px;font-weight:700;color:var(--acc)}
 .tocsel{min-width:260px;max-width:420px;border-radius:20px;padding:8px 14px;font-weight:600;cursor:pointer}
 .doctools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 12px}.doctools .docsearch{flex:1;min-width:200px;max-width:380px;border-radius:20px;padding:8px 14px}
 .toc{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.toc .chip{font-size:12px;padding:5px 10px}
@@ -1434,7 +1466,9 @@ const remaining=()=>T.running?Math.max(0,(T.endAt-Date.now())/1000):T.left;
 const swElapsed=()=>T.swAcc+(T.running&&T.mode==='stopwatch'?(Date.now()-T.swStart)/1000:0);
 const swActive=()=>T.mode==='stopwatch'&&(T.running||T.swAcc>0);
 const timerActive=()=>T.mode==='timer'&&T.phase!=='idle';
-const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:C().work)*60;
+const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:C().work+(T.ext||0))*60;
+/* extend the running/paused work session (Dec 1, his ask) */
+function extendTimer(min){if(T.mode!=='timer'||T.phase!=='work'||T.waiting)return;T.ext=(T.ext||0)+min;T.left+=min*60;if(T.running)T.endAt+=min*60000;T.warned5=false;tsave();toast(`⏱️ +${min} min added to this session`);refreshFocusViews();updFloat(true);}
 const displayTime=()=>T.mode==='stopwatch'?mmss(swElapsed()):mmss(T.phase==='idle'?C().work*60:remaining());
 const todayTarget=()=>{const d=new Date().getDay();return d===6?S.targets.sat:d===0?S.targets.sun:S.targets.weekday;};
 let _saveT=null,_phaseBusy=false;
@@ -1445,7 +1479,7 @@ async function recordSession(minutes,mode){
   catch(e){toast('Could not save session: '+e.message,'err');}
 }
 /* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
-function beginWork(hold){const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginWork(hold){const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned5=false;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
 function beginBreak(long,hold){const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
 function startWaiting(){if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
 const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='long'?'▶ Start long break':'▶ Start break';
@@ -1454,7 +1488,7 @@ async function phaseDone(){
   if(_phaseBusy)return;_phaseBusy=true;
   try{const c=C();
     if(T.phase==='work'){
-      await recordSession(c.work,'timer');beep();
+      await recordSession(c.work+(T.ext||0),'timer');T.ext=0;beep();
       const go=()=>{startWaiting();refreshFocusViews();};
       if(T.session>=c.sessions){notify(`All ${c.sessions} sessions done — ${fmtMin(c.work*c.sessions)} focused 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);}
       else{const long=T.session%c.long_every===0;beginBreak(long,true);
@@ -1471,6 +1505,36 @@ function timerTick(){
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
+  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
+  updFloat();
+}
+/* ---------- floating mini timer on every page except Focus (Dec 1, his ask) ---------- */
+let _floatKey='';
+function updFloat(force){
+  if(!S||$('#app').hidden){const f0=$('#tfloat');if(f0)f0.hidden=true;_floatKey='';return;}
+  let f=$('#tfloat');
+  if(!f){f=document.createElement('div');f.id='tfloat';f.className='glass';document.body.appendChild(f);}
+  if(STATE.view==='focus'){f.hidden=true;_floatKey='';return;}
+  f.hidden=false;
+  const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
+  const last5=work&&!T.waiting&&remaining()<=300;
+  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label].join('|');
+  f.classList.toggle('brk',T.phase==='break'||T.phase==='long');f.classList.toggle('run',!!T.running);f.classList.toggle('last5',last5);
+  if(key===_floatKey&&!force)return;_floatKey=key;
+  const lbl=!act?'Ready to focus':sw?'Stopwatch':T.phase==='work'?`Session ${T.session}/${C().sessions}`:'Break';
+  let btns='';
+  if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
+  else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
+  else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
+  f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
+  f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
+    if(a==='open')return go('focus');
+    if(a==='start'){T.mode='timer';T.session=1;beginWork();}
+    else if(a==='go')startWaiting();
+    else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
+    else if(a==='resume'){if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+    else if(a==='ext5')return extendTimer(5);
+    refreshFocusViews();updFloat(true);});
 }
 function refreshFocusViews(){if(STATE.view==='focus'&&!STATE.editing)vFocus($('#main'));else if(STATE.view==='today')renderMini();}
 function renderMini(){
@@ -1495,10 +1559,10 @@ async function vFocus(m){
   const finish=hhmm(new Date(Date.now()+totalPlan*60000));
   const phaseTxt=sw?(T.running?'Stopwatch running':swActive()?'Paused':'Stopwatch'):!act?'Ready to focus':(T.phase==='work'?`Session ${T.session} of ${c.sessions}`:T.phase==='long'?'Long break':'Short break')+(T.running?'':T.waiting?' · waiting for you':' · paused');
   const labels=[...new Set([...c.labels,...(T.label&&!c.labels.includes(T.label)?[T.label]:[])])];
-  const step=(k,label,unit)=>`<div class="stepper"><span>${label}</span><div class="stepctl"><button class="ghost" data-step="${k}" data-d="-1">−</button><b>${c[k]}</b><button class="ghost" data-step="${k}" data-d="1">＋</button></div><span class="lbl">${unit}</span></div>`;
+  const step=(k,label,unit)=>`<div class="stepper"><span>${label}</span><div class="stepctl"><button class="ghost" data-step="${k}" data-d="-1">−</button><input class="stepin" type="number" data-in="${k}" value="${c[k]}"><button class="ghost" data-step="${k}" data-d="1">＋</button></div><span class="lbl">${unit}</span></div>`;
   let ctrls='';
   if(!sw){if(!act)ctrls='<button id="tStart">▶ Start</button>';
-    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase!=='work'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
+    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase==='work'&&!T.waiting?`<button class="ghost ${remaining()<=300?'hotext':''}" id="tExt5">➕ 5 min</button><button class="ghost ${remaining()<=300?'hotext':''}" id="tExt10">➕ 10 min</button>`:'')+(T.phase!=='work'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
   else{if(!swActive())ctrls='<button id="sStart">▶ Start</button>';
     else ctrls=(T.running?'<button id="sPause">⏸ Pause</button>':'<button id="sResume">▶ Resume</button>')+'<button class="ok" id="sStop">■ Stop &amp; save</button>'+(!T.running?'<button class="ghost" id="sDiscard">✕ Discard</button>':'');}
   const showHit=(T.phase==='work'&&!sw)||(sw&&T.running);
@@ -1522,6 +1586,13 @@ async function vFocus(m){
   const LIM={work:[1,180,5],sessions:[1,12,1],break:[0,60,1],long_every:[1,12,1],long_break:[0,90,5]};
   m.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{const k=b.dataset.step,[lo,hi,st]=LIM[k];c[k]=Math.max(lo,Math.min(hi,c[k]+(+b.dataset.d)*st));vFocus(m);
     clearTimeout(_saveT);_saveT=setTimeout(async()=>{try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}},400);});
+  /* typed values (Dec 1, his ask): type a number, Enter or click away to apply */
+  m.querySelectorAll('[data-in]').forEach(inp=>{const k=inp.dataset.in,[lo,hi]=LIM[k];inp.min=lo;inp.max=hi;
+    inp.onfocus=()=>{STATE.editing=true;inp.select();};
+    inp.onkeydown=e=>{if(e.key==='Enter')inp.blur();e.stopPropagation();};
+    inp.onchange=async()=>{STATE.editing=false;const v=Math.round(+inp.value);if(!Number.isFinite(v)){inp.value=c[k];return;}c[k]=Math.max(lo,Math.min(hi,v));
+      try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}vFocus(m);};
+    inp.onblur=()=>{STATE.editing=false;};});
   m.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(act)return toast('Finish or cancel the current session first','err');T.mode=b.dataset.mode;tsave();vFocus(m);});
   const lab=$('#flabel'),note=$('#fnote');
   lab.onchange=async()=>{if(lab.value==='__new'){const n=(prompt('New label (e.g. Cloud exam, DSA):')||'').trim().slice(0,24);
@@ -1534,6 +1605,7 @@ async function vFocus(m){
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
+  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));
   on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
   on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
@@ -1709,8 +1781,9 @@ async function vCards(m){
   const graded={};
   const shuf=a=>{a=a.slice();for(let k=a.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[a[k],a[j]]=[a[j],a[k]];}return a;};
   const head=()=>{const due=d.cards.filter(c=>c.due_now).length;
-    return `<h1 class="page">Flashcards</h1><div class="sub">${d.cards.length} cards · ${due} due · knew it → next box (1d, 3d, 7d, 14d) · missed → back to box 1</div>
-    <div class="row between"><div class="seg" style="width:300px">${[['due','Due ('+due+')'],['all','All cards'],['missed','Missed']].map(([k,l])=>`<button data-mode="${k}" class="${mode===k?'on':''}">${l}</button>`).join('')}</div>
+    const part=d.cards.filter(c=>graded[c.id]==='partial'||(!graded[c.id]&&c.last==='partial')).length;
+    return `<h1 class="page">Flashcards</h1><div class="sub">${d.cards.length} cards · ${due} due · ✓ knew it → next box (1d, 3d, 7d, 14d) · 🟡 partly → same box, back tomorrow · ✗ missed → back to box 1</div>
+    <div class="row between"><div class="seg" style="width:420px">${[['due','Due ('+due+')'],['all','All cards'],['partial','🟡 Partly ('+part+')'],['missed','Missed']].map(([k,l])=>`<button data-mode="${k}" class="${mode===k?'on':''}">${l}</button>`).join('')}</div>
      <button class="chip ${shuffle?'on':''}" id="shuf">Shuffle</button></div>
     <div class="row">${['all',...decks].map(x=>`<button class="chip ${x===deck?'on':''}" data-deck="${esc(x)}">${x==='all'?'All decks':esc(x)}</button>`).join('')}</div>`;};
   const hook=()=>{
@@ -1720,7 +1793,8 @@ async function vCards(m){
   const build=()=>{
     let q=d.cards.filter(c=>deck==='all'||c.deck===deck);
     if(mode==='due')q=q.filter(c=>c.due_now);
-    if(mode==='missed')q=q.filter(c=>graded[c.id]==='miss'||(c.box===1&&!c.due_now));
+    if(mode==='missed')q=q.filter(c=>graded[c.id]==='miss'||(!graded[c.id]&&c.last==='miss')||(c.box===1&&!c.due_now&&c.last!=='partial'));
+    if(mode==='partial')q=q.filter(c=>graded[c.id]==='partial'||(!graded[c.id]&&c.last==='partial'));
     queue=shuffle?shuf(q):q;i=0;draw();};
   const draw=()=>{
     if(!queue.length){STATE.editing=false;
@@ -1731,22 +1805,22 @@ async function vCards(m){
       hook();$('#back1').onclick=()=>{i=queue.length-1;draw();};$('#again').onclick=()=>{i=0;draw();};if(mode==='due'&&done)confetti();return;}
     STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];
     m.innerHTML='<div class="view">'+head()+`<div class="bar" style="max-width:760px;margin:6px auto 0"><i style="width:${100*(i+1)/queue.length}%"></i></div>
-     <div class="lbl center">${i+1} / ${queue.length} · ${esc(c.deck)} · box ${c.box}${g?` · <b style="color:var(--${g==='knew'?'ok':'bad'})">${g==='knew'?'✓ knew it':'✗ missed'}</b>`:''}</div>
+     <div class="lbl center">${i+1} / ${queue.length} · ${esc(c.deck)} · box ${c.box}${g?` · <b style="color:${g==='knew'?'var(--ok)':g==='partial'?'#ffd60a':'var(--bad)'}">${g==='knew'?'✓ knew it':g==='partial'?'🟡 partly':'✗ missed'}</b>`:c.last==='partial'?' · <b style="color:#ffd60a">🟡 partly last time</b>':''}</div>
      <div class="flip" id="flip"><div class="flipin"><div class="face glass"><span class="tag">Question</span>${md(c.q)}</div><div class="face back glass"><span class="tag">Answer</span>${md(c.a)}</div></div></div>
      <div class="row center"><button class="ghost" id="prev" ${i===0?'disabled':''}>‹ Prev</button><span id="btns"><button class="ghost" id="show">Flip <span class="lbl">(space)</span></button></span><button class="ghost" id="next">Next ›</button></div>
-     <div class="lbl center small">← → to move · space to flip · 1 missed · 2 knew it · moving on without grading keeps the card's schedule unchanged</div></div>`;
+     <div class="lbl center small">← → to move · space to flip · 1 missed · 2 knew it · 3 partly · moving on without grading keeps the card's schedule unchanged</div></div>`;
     hook();
     const grade=async r=>{await api('/api/card',{id:c.id,result:r});graded[c.id]=r;c.due_now=false;i++;draw();};
     const flip=()=>{flipped=!flipped;$('#flip').classList.toggle('on',flipped);
-      $('#btns').innerHTML=flipped?'<button class="bad" id="miss">✗ Missed (1)</button> <button class="ok" id="knew">✓ Knew it (2)</button> <button class="ghost" id="unflip">Flip back</button>':'<button class="ghost" id="show">Flip <span class="lbl">(space)</span></button>';
-      if(flipped){$('#miss').onclick=()=>grade('miss');$('#knew').onclick=()=>grade('knew');$('#unflip').onclick=flip;}else $('#show').onclick=flip;};
+      $('#btns').innerHTML=flipped?'<button class="bad" id="miss">✗ Missed (1)</button> <button class="partbtn" id="part">🟡 Partly (3)</button> <button class="ok" id="knew">✓ Knew it (2)</button> <button class="ghost" id="unflip">Flip back</button>':'<button class="ghost" id="show">Flip <span class="lbl">(space)</span></button>';
+      if(flipped){$('#miss').onclick=()=>grade('miss');$('#part').onclick=()=>grade('partial');$('#knew').onclick=()=>grade('knew');$('#unflip').onclick=flip;}else $('#show').onclick=flip;};
     $('#show').onclick=flip;$('#flip').onclick=flip;
     $('#prev').onclick=()=>{if(i>0){i--;draw();}};$('#next').onclick=()=>{i++;draw();};
     document.onkeydown=e=>{if(STATE.view!=='cards')return globalKeys(e);
       if(e.code==='Space'){e.preventDefault();flip();}
       else if(e.key==='ArrowLeft'){if(i>0){i--;draw();}}
       else if(e.key==='ArrowRight'){i++;draw();}
-      else if(flipped&&e.key==='1')grade('miss');else if(flipped&&e.key==='2')grade('knew');else globalKeys(e);};
+      else if(flipped&&e.key==='1')grade('miss');else if(flipped&&e.key==='2')grade('knew');else if(flipped&&e.key==='3')grade('partial');else globalKeys(e);};
   };
   build();
 }
@@ -1754,8 +1828,23 @@ async function vCards(m){
 /* ---------- quiz ---------- */
 async function vQuiz(m){
   const list=await api('/api/quizzes');
+  /* status (Dec 1, his ask): 🆕 not attempted · 🔴 last < 70% · 🟡 70–84% · ✅ 85%+ — low/unattempted first */
+  const st=q=>q.attempts?(q.last<70?'low':q.last<85?'mid':'good'):'new';
+  const rank={new:0,low:1,mid:2,good:3};
+  STATE.qf=STATE.qf||'focus';
+  const cnt=k=>list.filter(q=>st(q)===k).length;
+  let show=list.map((q,k)=>({q,k}));
+  if(STATE.qf==='focus')show.sort((a,b)=>(a.q.rel.includes('wrong-')?-1:0)-(b.q.rel.includes('wrong-')?-1:0)||rank[st(a.q)]-rank[st(b.q)]||(a.q.last??-1)-(b.q.last??-1));
+  else if(STATE.qf!=='all')show=show.filter(x=>st(x.q)===STATE.qf);
+  const badge=q=>{const s=st(q);return s==='new'?'<span class="qbadge qb-new">🆕 Not attempted</span>':`<span class="qbadge qb-${s}">${s==='low'?'🔴':s==='mid'?'🟡':'✅'} Last ${q.last}%</span>`;};
   m.innerHTML=`<div class="view"><h1 class="page">Quiz</h1><div class="sub">Scores go to the Sunday review. Every missed question becomes a flashcard automatically.</div>
-   <div class="grid">${list.map((q,k)=>`<div class="glass card clickable" data-k="${k}"><div style="margin-bottom:10px">${ic('quiz','#bf5af2',40)}</div><h3>${esc(q.title)}</h3><div class="lbl">${q.count} questions</div></div>`).join('')||'<div class="lbl">No quizzes yet — Claude adds a new set at each Sunday review.</div>'}</div></div>`;
+   <div class="doctools"><div class="seg">${[['focus','🎯 Focus first'],['new',`🆕 New (${cnt('new')})`],['low',`🔴 Below 70% (${cnt('low')})`],['mid',`🟡 70–84% (${cnt('mid')})`],['good',`✅ 85%+ (${cnt('good')})`],['all','📋 All']].map(([k,l])=>`<button data-qf="${k}" class="${STATE.qf===k?'on':''}">${l}</button>`).join('')}</div></div>
+   <div class="grid">${show.map(({q,k})=>`<div class="glass card clickable qcard qs-${st(q)}" data-k="${k}">
+     <div class="row between" style="margin:0 0 10px">${ic('quiz','#bf5af2',40)}${badge(q)}</div>
+     <h3>${esc(q.title)}</h3>
+     <div class="lbl">${q.count} questions${q.attempts?` · 🔁 ${q.attempts} attempt${q.attempts>1?'s':''} · 🏆 best ${q.best}% · 📅 ${esc(q.last_when.slice(0,10))}`:''}</div>
+     <div class="qgo">${q.attempts?'🔁 Retry':'▶️ Start'}</div></div>`).join('')||'<div class="lbl">Nothing in this filter. 🎉</div>'}</div></div>`;
+  m.querySelectorAll('[data-qf]').forEach(b=>b.onclick=()=>{STATE.qf=b.dataset.qf;vQuiz(m);});
   m.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>runQuiz(m,list[+el.dataset.k].rel));
 }
 async function runQuiz(m,rel){
