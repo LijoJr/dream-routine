@@ -1030,6 +1030,9 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .popmsg{white-space:pre-line}
 /* ---- rich reader / mistakes / notes / stats (Nov 25) ---- */
 .doctitle{font-size:20px;font-weight:700;margin:4px 0 10px}
+.mapviz{margin:10px 0 14px}.mapscroll{overflow:auto;max-height:78vh;margin-top:10px;padding:6px;border-radius:12px;background:rgba(255,255,255,.03)}
+[data-theme=light] .mapscroll{background:rgba(0,0,0,.02)}
+.tocsel{min-width:260px;max-width:420px;border-radius:20px;padding:8px 14px;font-weight:600;cursor:pointer}
 .doctools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 12px}.doctools .docsearch{flex:1;min-width:200px;max-width:380px;border-radius:20px;padding:8px 14px}
 .toc{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.toc .chip{font-size:12px;padding:5px 10px}
 details.sec{padding:0;margin-bottom:10px;overflow:hidden}details.sec>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 18px;font-weight:650;font-size:15px}
@@ -1323,15 +1326,15 @@ function richDoc(host,text,key,pdfTitle){
   const html=md(text),{title,secs}=sectionize(html),open=STATE.open[key]||(STATE.open[key]=new Set(['0']));
   const emo=t=>HASEMO.test(t)?'':(emoFor(t)||'📌')+' ';
   host.innerHTML=`${title?`<div class="doctitle">${esc(title)}</div>`:''}
-   <div class="doctools"><input class="docsearch" placeholder="🔍 Search this page…"><button class="ghost" data-x="open">📂 Expand all</button><button class="ghost" data-x="close">📁 Collapse all</button><button class="ghost" data-x="pdf">📄 Full details (PDF)</button></div>
-   ${secs.length>2?`<div class="toc">${secs.map((s,i)=>s.title?`<button class="chip" data-jump="${i}">${emo(s.title)}${esc(s.title.length>38?s.title.slice(0,36)+'…':s.title)}</button>`:'').join('')}</div>`:''}
+   <div class="doctools">${secs.length>2?`<select class="tocsel"><option value="">📑 Jump to a section (${secs.filter(s=>s.title).length})…</option>${secs.map((s,i)=>s.title?`<option value="${i}">${emo(s.title)}${esc(s.title)}</option>`:'').join('')}</select>`:''}<input class="docsearch" placeholder="🔍 Search this page…"><button class="ghost" data-x="open">📂 Expand all</button><button class="ghost" data-x="close">📁 Collapse all</button><button class="ghost" data-x="pdf">📄 PDF</button></div>
    <div class="secs">${secs.map((s,i)=>{const w=document.createElement('div');s.nodes.forEach(n=>w.appendChild(n));const rows=w.querySelectorAll('tr').length,lis=w.querySelectorAll('li').length;
      const meta=rows?`${Math.max(0,rows-1)} rows`:lis?`${lis} points`:'';
      return s.title?`<details class="glass card sec" data-i="${i}" ${open.has(String(i))?'open':''}><summary><span class="sectitle">${emo(s.title)}${esc(s.title)}</span>${meta?`<span class="secmeta">${meta}</span>`:''}</summary><div class="doc">${w.innerHTML}</div></details>`
        :`<div class="glass card doc intro">${w.innerHTML}</div>`;}).join('')}</div>`;
   badgeCells(host);links(host);
   host.querySelectorAll('details.sec').forEach(d=>d.ontoggle=()=>{d.open?open.add(d.dataset.i):open.delete(d.dataset.i);});
-  host.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{const d=host.querySelector(`details.sec[data-i="${b.dataset.jump}"]`);if(d){d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'});}});
+  const tsel=host.querySelector('.tocsel');
+  if(tsel)tsel.onchange=()=>{const d=host.querySelector(`details.sec[data-i="${tsel.value}"]`);if(d){host.querySelectorAll('details.sec').forEach(x=>{if(x!==d)x.open=false;});d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'});}tsel.value='';};
   host.querySelector('[data-x="open"]').onclick=()=>host.querySelectorAll('details.sec').forEach(d=>d.open=true);
   host.querySelector('[data-x="close"]').onclick=()=>host.querySelectorAll('details.sec').forEach(d=>d.open=false);
   host.querySelector('[data-x="pdf"]').onclick=()=>printDoc(pdfTitle||title||key,html);
@@ -1342,10 +1345,49 @@ async function vMind(m){
   const list=(await api('/api/notes')).filter(n=>/mind[ _-]?map/i.test(n));
   if(!list.length){m.innerHTML='<div class="view"><h1 class="page">Mind map</h1><div class="glass card lbl">Create a note whose file name contains "mindmap" (e.g. notes/my-mindmap.md) with one ## section per family of look-alike topics, each with a comparison table.</div></div>';return;}
   STATE.mind=list.includes(STATE.mind)?STATE.mind:list[0];
-  m.innerHTML=`<div class="view"><h1 class="page">Mind map</h1><div class="sub">🧠 Compare look-alike topics: learn the shared base once, then only the differences.</div>${list.length>1?`<div class="row">${list.map(n=>`<button class="chip mm ${n===STATE.mind?'on':''}" data-p="${esc(n)}">${esc(n.replace('notes/','').replace(/\.md$/,''))}</button>`).join('')}</div>`:''}<div id="rd"></div></div>`;
+  m.innerHTML=`<div class="view"><h1 class="page">Mind map</h1><div class="sub">🧠 Compare look-alike topics: learn the shared base once, then only the differences.</div>${list.length>1?`<div class="row">${list.map(n=>`<button class="chip mm ${n===STATE.mind?'on':''}" data-p="${esc(n)}">🧠 ${esc(n.replace('notes/','').replace(/\.md$/,'').replace(/[-_ ]?mind[-_ ]?map/i,'').toUpperCase()||'MAP')}</button>`).join('')}</div>`:''}<div id="rd"></div></div>`;
   m.querySelectorAll('.mm').forEach(b=>b.onclick=()=>{STATE.mind=b.dataset.p;vMind(m);});
   const t=await api('/api/file?path='+encodeURIComponent(STATE.mind));
+  const tree=mindTree(t);
+  if(tree){const mv=document.createElement('div');mv.className='glass card mapviz';
+    mv.innerHTML=`<div class="row between" style="margin-top:0"><h3 style="margin:0">🗺️ Visual map</h3><span><button class="ghost" data-z="-1">➖</button> <button class="ghost" data-z="0">🔄 Fit</button> <button class="ghost" data-z="1">➕</button></span></div><div class="mapscroll">${mindSvg(tree)}</div>`;
+    $('#rd').before(mv);
+    const svg=mv.querySelector('svg'),W=+svg.getAttribute('width');let z=1;
+    const fit=()=>{const avail=mv.querySelector('.mapscroll').clientWidth-10;z=Math.min(1,avail/W);svg.style.width=(W*z)+'px';svg.style.height='auto';};
+    fit();mv.querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{const d=+b.dataset.z;if(!d)return fit();z=Math.max(.3,Math.min(2,z+d*.15));svg.style.width=(W*z)+'px';svg.style.height='auto';});}
   richDoc($('#rd'),t,STATE.mind,'Mind map');}
+/* parse the first "## …map…" section's nested "- " list into a tree */
+function mindTree(md){
+  const lines=md.split('\n');let i=lines.findIndex(l=>/^##\s/.test(l)&&/map/i.test(l));if(i<0)return null;
+  const root={t:'Map',k:[]},stack=[{lvl:-1,n:root}];
+  for(i=i+1;i<lines.length&&!/^##\s/.test(lines[i]);i++){
+    const mm=lines[i].match(/^(\s*)[-*]\s+(.*)$/);if(!mm)continue;
+    const lvl=Math.floor(mm[1].replace(/\t/g,'  ').length/2),node={t:mm[2].replace(/\*\*|`/g,'').trim(),k:[]};
+    while(stack.length>1&&stack[stack.length-1].lvl>=lvl)stack.pop();
+    stack[stack.length-1].n.k.push(node);stack.push({lvl,n:node});}
+  if(!root.k.length)return null;
+  return root.k.length===1?root.k[0]:root;}
+function wrapTxt(s,w){const out=[];let cur='';s.split(' ').forEach(word=>{if(cur&&(cur+' '+word).length>w){out.push(cur);cur=word;}else cur=cur?cur+' '+word:word;});if(cur)out.push(cur);return out;}
+/* left-to-right tree like a classic mind map: coloured branches, curved links, yellow leaves */
+function mindSvg(tree){
+  const COLW=330,CH=7.9,PAD=12,GAP=12,LH=17,PAL=['#5b8def','#2ec4b6','#f4a259','#bc6ff1','#ef476f','#06d6a0','#e6b800','#64a8ff'];
+  let y=10,maxX=0;const nodes=[],edges=[];
+  const place=(n,depth,color)=>{
+    const maxc=depth===0?24:n.k.length?30:36;
+    n.lines=wrapTxt(n.t,maxc);n.h=n.lines.length*LH+PAD;
+    n.w=Math.max(...n.lines.map(l=>l.length))*CH+28;n.x=10+depth*COLW;n.depth=depth;n.color=color;
+    if(!n.k.length){n.y=y+n.h/2;y+=n.h+GAP;}
+    else{n.k.forEach((c,i)=>place(c,depth+1,depth===0?PAL[i%PAL.length]:color));n.y=(n.k[0].y+n.k[n.k.length-1].y)/2;}
+    maxX=Math.max(maxX,n.x+n.w);nodes.push(n);n.k.forEach(c=>edges.push([n,c]));};
+  place(tree,0,'#7c6cff');
+  const W=Math.ceil(maxX+20),H=Math.ceil(y+10);
+  const ed=edges.map(([a,b])=>{const x1=a.x+a.w,y1=a.y,x2=b.x,y2=b.y,mx=(x1+x2)/2;
+    return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${b.color}" stroke-width="2.2" opacity=".85"/>`;}).join('');
+  const dots=nodes.filter(n=>n.k.length).map(n=>`<circle cx="${n.x+n.w}" cy="${n.y}" r="5" fill="#fff" stroke="${n.depth===0?'#7c6cff':n.color}" stroke-width="2.5"/>`).join('');
+  const nd=nodes.map(n=>{const leaf=!n.k.length;const fill=n.depth===0?'#7c6cff':leaf?'#ffe7a3':n.color;const tc=leaf?'#3a2f00':'#ffffff';
+    return `<g><title>${esc(n.t)}</title><rect x="${n.x}" y="${n.y-n.h/2}" width="${n.w}" height="${n.h}" rx="10" fill="${fill}" stroke="${leaf?n.color:'none'}" stroke-width="1.6"/>`+
+      n.lines.map((l,i)=>`<text x="${n.x+14}" y="${n.y-n.h/2+PAD/2+13+i*LH}" font-size="${n.depth===0?14.5:13}" font-weight="${n.depth<2||n.k.length?700:500}" fill="${tc}">${esc(l)}</text>`).join('')+'</g>';}).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="font-family:inherit;display:block">${ed}${nd}${dots}</svg>`;}
 async function vDoc(m,rel,title){const t=await api('/api/file?path='+encodeURIComponent(rel));
   m.innerHTML=`<div class="view">${title?'<h1 class="page">'+esc(title)+'</h1>':''}<div class="sub">📁 ${esc(rel)}</div><div id="rd"></div></div>`;
   richDoc($('#rd'),t,rel,title||rel.replace(/^.*\//,'').replace(/\.md$/,''));}

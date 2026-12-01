@@ -44,5 +44,7 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 
 ## v2.2.0 — 2026-11-30
 - feat: 📋 Today's agenda on the Today page — shows the nightly nudge's `### 📅 Plan — <date>` table from `06-Weekly-Log.md`, or falls back to today's rows of the week's schedule table (dated rows + daily / weekday / weekend rows); P1 rows open by default, tap a row for "How exactly"
+- feat: 🗺️ visual mind map — the first "## …map…" section of each mind-map note is drawn as a left-to-right tree (coloured branches, curved links, yellow leaves) with ➖ 🔄 ➕ zoom; per-exam selector chips
+- style: long section lists on every reader page collapse into one "📑 Jump to a section" dropdown instead of rows of chips
 - feat: 🧠 Mind map menu — shows any `notes/*mindmap*.md` as collapsible comparison cards with jump chips, search and PDF (chips to switch when there are several)
 - style: agenda "How exactly" becomes numbered step cards (nothing trimmed) with colour chips for 🕒 times, ⏱️ durations, ⚡ speeds and 📒 log lines; P1/P2/P3 colour edges + 🔥💪📚 badges; bold text highlighted
