@@ -1518,7 +1518,48 @@ function timerTick(){
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
   if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
-  updFloat();
+  updFloat();updPip();
+}
+/* ---------- 🪟 pop-out timer (Dec 4, his ask): always-on-top window above other apps (Document Picture-in-Picture) ---------- */
+let _pipKey='';
+async function popOut(){
+  if(STATE.pip){try{STATE.pip.focus();}catch(e){}return;}
+  if(!('documentPictureInPicture' in window))return toast('Pop-out needs Microsoft Edge or Chrome 116+. Update the browser and try again.','err');
+  try{
+    const pip=await window.documentPictureInPicture.requestWindow({width:300,height:150});
+    const st=pip.document.createElement('style');
+    st.textContent=`*{box-sizing:border-box}body{margin:0;height:100vh;font-family:"Segoe UI",system-ui,sans-serif;color:#fff;background:radial-gradient(120% 140% at 0% 0%,#3b2c8f,#12122a 60%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;user-select:none}
+      body.brk{background:radial-gradient(120% 140% at 0% 0%,#0f6b4a,#0f1a17 60%)}body.last5{background:radial-gradient(120% 140% at 0% 0%,#a55a00,#1e130a 60%)}
+      .t{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}.l{font-size:12px;opacity:.75;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .b{display:flex;gap:6px;margin-top:4px}button{border:0;border-radius:10px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;background:#0a84ff;color:#fff}
+      button.g{background:rgba(255,255,255,.16)}button.hot{background:#ff9f0a;color:#1d1d1f}`;
+    pip.document.head.appendChild(st);pip.document.title='Focus timer';
+    STATE.pip=pip;_pipKey='';
+    pip.addEventListener('pagehide',()=>{STATE.pip=null;_pipKey='';updFloat(true);});
+    updPip(true);updFloat(true);
+  }catch(e){toast('Could not open the pop-out: '+e.message,'err');}
+}
+function updPip(force){
+  const pip=STATE.pip;if(!pip)return;const d=pip.document;
+  const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
+  const last5=work&&!T.waiting&&T.running&&remaining()<=300,brk=T.phase==='break'||T.phase==='long';
+  d.body.classList.toggle('brk',brk);d.body.classList.toggle('last5',last5);
+  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label,T.session].join('|');
+  if(key!==_pipKey||force){_pipKey=key;
+    const lbl=!act?'Ready to focus':sw?'Stopwatch':work?`Session ${T.session}/${C().sessions}`:'Break';
+    let btns='';
+    if(!act)btns='<button data-p="start">▶ Start</button>';
+    else if(T.waiting)btns=`<button data-p="go">${work?'▶ Start session':'☕ Start break'}</button>`;
+    else btns=(T.running?'<button class="g" data-p="pause">⏸ Pause</button>':'<button data-p="resume">▶ Resume</button>')+(work?`<button class="${last5?'hot':'g'}" data-p="ext5">+5 min</button>`:'');
+    d.body.innerHTML=`<div class="t" id="pt"></div><div class="l">${brk?'☕':'⏱️'} ${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div><div class="b">${btns}</div>`;
+    d.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const a=b.dataset.p;
+      if(a==='start'){T.mode='timer';T.session=1;beginWork();}
+      else if(a==='go')startWaiting();
+      else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
+      else if(a==='resume'){if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+      else if(a==='ext5')return extendTimer(5);
+      refreshFocusViews();updFloat(true);updPip(true);});}
+  const tEl=d.getElementById('pt');if(tEl)tEl.textContent=displayTime();
 }
 /* ---------- floating mini timer on every page except Focus (Dec 1, his ask) ---------- */
 let _floatKey='';
@@ -1547,9 +1588,11 @@ function updFloat(force){
   if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
   else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
+  btns+=`<button data-f="pop" class="ghost" title="Pop out: always-on-top timer over other apps">🪟</button>`;
   f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
   f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
     if(a==='open'){if(f._justDragged)return;return go('focus');}
+    if(a==='pop')return popOut();
     if(a==='start'){T.mode='timer';T.session=1;beginWork();}
     else if(a==='go')startWaiting();
     else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
@@ -1597,7 +1640,7 @@ async function vFocus(m){
      <circle id="bigring" data-c="${circ}" cx="150" cy="150" r="136" fill="none" stroke="${T.phase==='break'||T.phase==='long'?'var(--ok)':'var(--acc)'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 150 150)"/></svg>
     <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
      ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
-   <div class="row center">${ctrls}</div>
+   <div class="row center">${ctrls}<button class="ghost" id="tPop" title="Always-on-top timer that floats over other apps, even when this window is minimized">🪟 Pop out</button></div>
    ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
     <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}</div>`:''}
@@ -1626,7 +1669,7 @@ async function vFocus(m){
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
-  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));
+  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>popOut());
   on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
   on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
