@@ -42,6 +42,13 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.1.0 — 2026-12-05
+- feat: 🫧 smooth float — the bob is pre-rendered in half-pixel steps (tools/bubble/frames.bin, 230 frames, 1.5 MB) and the window never moves; hover eases into a lift
+- feat: soft opacity — 92% at rest, fades to 100% on hover / while the card is open
+- feat: styled right-click menu (dark rounded card, icons, hover highlight, auto-closes) replaces the plain Windows menu
+- style: details card rebuilt with pixel-sized fonts (no misalignment under display scaling): header band with dot · subject · state pill · ✕, big time, % done, status line, progress bar, shadowed pill buttons; popups 97% opacity
+- feat: in the app, 🫧 is now an On/Off toggle with a green ring when on ("🫧 Bubble: On" on the Focus page); status checked with every sync; `/api/widget/stop`
+
 ## v3.0.0 — 2026-12-05
 - feat: 🫧 3D floating clock — per-pixel-alpha layered window (Windows UpdateLayeredWindow via ctypes): smooth edges, soft drop shadow, glossy tile; hover = bigger + glow + lift; status dot baked in (art in tools/bubble/, 10 variants); falls back to the simple mode if layering isn't available
 - feat: details card restyled like the app's glass cards (header with status dot + subject, big time, status, rounded progress bar, shadowed pill buttons with hover lift) and the right buttons per state: ▶ Start focus · ▶ Resume / ⏸ Pause · ⏭ Skip break · ☕ Start break · +5 · +10

@@ -1,21 +1,24 @@
 """🫧 Dream Routine desktop bubble — a floating 3D alarm-clock icon that sits on top of every app.
 
-Started by the app (🫧 button) and re-opened automatically with it. Python standard library only (tkinter + ctypes).
-- Idle: just the icon (smooth edges + soft shadow via a per-pixel-alpha layered window), gently bobbing up and down.
-  Hover: it grows, glows and lifts. A small dot shows the state: purple focus · green break · orange last 5 min · grey paused.
-- Tap: a small card opens next to it (subject, time, session, progress, and the right buttons:
-  Resume / Pause / Skip break / +5 / +10 / Start). Tap the icon again or ✕ to close.
-- Drag: move it anywhere (position remembered). Right-click: menu. Clicking 🫧 in the app again brings it to the front.
+Started by the app (🫧 button) and re-opened automatically with it. Python standard library only (tkinter + ctypes + zlib).
+- Idle: just the icon (per-pixel-alpha layered window: smooth edges, soft shadow), gently floating up and down.
+  The float is pre-rendered in half-pixel steps (tools/bubble/frames.bin) and the window never moves, so it is smooth.
+  At rest it is slightly see-through (92%); on hover it fades in fully, grows, glows and lifts.
+  A small dot shows the state: purple focus · green break · orange last 5 min · grey paused.
+- Tap: a small card opens next to it (subject, time, status, progress, and the right buttons for the state).
+- Right-click: a styled menu. Drag: move it anywhere (position remembered).
 The timer itself runs inside Dream Routine; this widget mirrors it (time is computed locally, so it stays smooth).
 """
 import json
 import math
 import os
 import socket
+import struct
 import sys
 import threading
 import time
 import urllib.request
+import zlib
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,12 +64,13 @@ except Exception:
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788"
 TOKEN_FILE = os.path.join(APP_DIR, "config", "widget.token")
 POS_FILE = os.path.join(APP_DIR, "config", "widget.pos")
-SZ = 84                      # icon window size (px) — matches the art in tools/bubble
-KEY = "#010203"              # transparent colour for the card corners
-CARD_W, CARD_H = 286, 168
-C = {"bg": "#1d1b35", "bg2": "#26244a", "line": "#3a3760", "fg": "#ffffff", "mut": "#a7a4cc",
-     "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#34325a", "ghost_h": "#46437a", "track": "#33315a"}
-DOT = {"focus": "#5e5ce6", "break": "#30d158", "last5": "#ff9f0a", "paused": "#8e8e9e"}
+W, H = 84, 100                # icon window (matches frames.bin)
+KEY = "#010203"               # transparent colour for card/menu corners
+CARD_W, CARD_H = 300, 178
+C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
+     "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
+DOT = {"focus": "#7d7bff", "break": "#30d158", "last5": "#ff9f0a", "paused": "#9a9ab0", "none": "#7d7bff"}
+REST_ALPHA, HOVER_ALPHA = 235, 255
 
 
 def token():
@@ -97,18 +101,38 @@ def rounded(cv, x0, y0, x1, y1, r, **kw):
     return cv.create_polygon(pts, smooth=True, **kw)
 
 
+def popup_window(root, w, h):
+    t = tk.Toplevel(root)
+    t.overrideredirect(True)
+    t.attributes("-topmost", True)
+    try:
+        t.wm_attributes("-transparentcolor", KEY)
+        t.wm_attributes("-alpha", 0.97)
+    except tk.TclError:
+        pass
+    t.configure(bg=KEY)
+    cv = tk.Canvas(t, width=w, height=h, bg=KEY, highlightthickness=0, bd=0)
+    cv.pack()
+    return t, cv
+
+
 # ---------- Windows per-pixel alpha (smooth, shadowed icon) ----------
 class Layered:
-    """Draws premultiplied BGRA art on a borderless window with UpdateLayeredWindow."""
+    """Shows pre-rendered premultiplied BGRA frames on a borderless window with UpdateLayeredWindow."""
 
     def __init__(self, root):
-        self.ok = False
+        self.ok, self.dcs = False, {}
         if not ctypes or not hasattr(ctypes, "windll"):
             return
         if os.path.exists(os.path.join(APP_DIR, "config", "widget.simple")):
             log("simple mode forced (config/widget.simple exists)")
             return
         try:
+            with open(os.path.join(ART, "frames.bin"), "rb") as f:
+                data = f.read()
+            n = struct.unpack("<I", data[:4])[0]
+            meta = json.loads(data[4:4 + n].decode())
+            self.blob, self.index, self.offs = zlib.decompress(data[4 + n:]), meta["index"], meta["offs"]
             u, g = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32", use_last_error=True)
             self.u, self.g = u, g
 
@@ -125,7 +149,7 @@ class Layered:
             class BI(ctypes.Structure):
                 _fields_ = [("bmiHeader", BIH), ("bmiColors", wintypes.DWORD * 3)]
 
-            self.BI, self.blend = BI, BLEND(0, 0, 255, 1)
+            self.BI, self.BLEND = BI, BLEND
             u.GetParent.restype, u.GetParent.argtypes = wintypes.HWND, [wintypes.HWND]
             u.IsWindowVisible.restype, u.IsWindowVisible.argtypes = wintypes.BOOL, [wintypes.HWND]
             u.GetWindowLongW.restype, u.GetWindowLongW.argtypes = ctypes.c_long, [wintypes.HWND, ctypes.c_int]
@@ -142,42 +166,44 @@ class Layered:
             self.hwnd = u.GetParent(root.winfo_id()) or root.winfo_id()
             ex = u.GetWindowLongW(self.hwnd, -20)
             u.SetWindowLongW(self.hwnd, -20, ex | 0x00080000 | 0x00000080)  # WS_EX_LAYERED | WS_EX_TOOLWINDOW
-            self.dcs = {}
-            for name in os.listdir(ART):
-                if name.endswith(".bgra"):
-                    with open(os.path.join(ART, name), "rb") as f:
-                        self.dcs[name[6:-5]] = self._dc(f.read())   # "clock_n_focus.bgra" -> "n_focus"
             x, y = root.winfo_x(), root.winfo_y()
-            res = self.show("n_none", x, y)
+            res = self.show("n_none", 0.0, x, y, REST_ALPHA)
             err = ctypes.get_last_error()
             vis = bool(u.IsWindowVisible(self.hwnd))
-            log(f"start: hwnd={self.hwnd} tk_id={root.winfo_id()} ex=0x{u.GetWindowLongW(self.hwnd, -20) & 0xffffffff:08x} "
-                f"art={len(self.dcs)} ulw={res} err={err} visible={vis} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
-            self.ok = bool(self.dcs) and res and vis
-            if not self.ok:  # undo the layered style so the simple mode can draw normally
+            log(f"start v3.1: ulw={res} err={err} visible={vis} frames={len(self.index)} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
+            self.ok = res and vis
+            if not self.ok:
                 u.SetWindowLongW(self.hwnd, -20, ex)
                 log("layered drawing failed -> simple mode")
         except Exception as e:
             log(f"layered window unavailable, using simple mode: {e}")
             self.ok = False
 
-    def _dc(self, raw):
+    def _dc(self, key):
+        if key in self.dcs:
+            return self.dcs[key]
+        off, ln = self.index[key]
         bi = self.BI()
         bi.bmiHeader.biSize = ctypes.sizeof(bi.bmiHeader)
-        bi.bmiHeader.biWidth, bi.bmiHeader.biHeight = SZ, -SZ
+        bi.bmiHeader.biWidth, bi.bmiHeader.biHeight = W, -H
         bi.bmiHeader.biPlanes, bi.bmiHeader.biBitCount = 1, 32
         bits = ctypes.c_void_p()
         dc = self.g.CreateCompatibleDC(None)
         bmp = self.g.CreateDIBSection(dc, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
-        ctypes.memmove(bits, raw, len(raw))
+        ctypes.memmove(bits, self.blob[off:off + ln], ln)
         self.g.SelectObject(dc, bmp)
+        self.dcs[key] = dc
         return dc
 
-    def show(self, art, x, y):
-        dc = self.dcs.get(art) or self.dcs.get("n_none")
+    def show(self, art, offset, x, y, alpha):
+        o = min(self.offs, key=lambda v: abs(v - offset))
+        key = f"{art}_{o:+.1f}"
+        if key not in self.index:
+            key = f"n_none_{0:+.1f}"
+        blend = self.BLEND(0, 0, max(0, min(255, int(alpha))), 1)
         return bool(self.u.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(wintypes.POINT(int(x), int(y))),
-                                               ctypes.byref(wintypes.SIZE(SZ, SZ)), dc,
-                                               ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(self.blend), 2))
+                                               ctypes.byref(wintypes.SIZE(W, H)), self._dc(key),
+                                               ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(blend), 2))
 
 
 class Bubble:
@@ -187,10 +213,11 @@ class Bubble:
         self.root.attributes("-topmost", True)
         self.root.configure(bg="#000000")
         self.bx, self.by = self.saved_pos()
-        self.root.geometry(f"{SZ}x{SZ}+{self.bx}+{self.by}")
-        self.cv = tk.Canvas(self.root, width=SZ, height=SZ, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
+        self.root.geometry(f"{W}x{H}+{self.bx}+{self.by}")
+        self.cv = tk.Canvas(self.root, width=W, height=H, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
         self.cv.pack()
         self.layer = Layered(self.root)
+        self.pngs, self.art = {}, None
         if not self.layer.ok:  # fallback: colour-key transparency + PNG
             try:
                 self.root.wm_attributes("-transparentcolor", KEY)
@@ -198,26 +225,23 @@ class Bubble:
                 pass
             self.root.configure(bg=KEY)
             self.cv.configure(bg=KEY)
-            self.pngs = {}
-        self.f_title = tkfont.Font(family="Segoe UI", size=10, weight="bold")
-        self.f_time = tkfont.Font(family="Segoe UI", size=24, weight="bold")
-        self.f_small = tkfont.Font(family="Segoe UI", size=8)
-        self.f_btn = tkfont.Font(family="Segoe UI", size=9, weight="bold")
+        # pixel-sized fonts (negative = px) so display scaling can't misalign the card
+        self.f_title = tkfont.Font(family="Segoe UI Semibold", size=-14)
+        self.f_time = tkfont.Font(family="Segoe UI", size=-34, weight="bold")
+        self.f_state = tkfont.Font(family="Segoe UI Semibold", size=-13)
+        self.f_small = tkfont.Font(family="Segoe UI", size=-12)
+        self.f_btn = tkfont.Font(family="Segoe UI Semibold", size=-13)
+        self.f_menu = tkfont.Font(family="Segoe UI", size=-13)
         self.state, self.offset, self.ok = {}, 0.0, False
-        self.hover, self.drag, self.card, self.t0, self.btn_hover = False, None, None, time.time(), None
-        self.art = None
+        self.hover, self.drag, self.card, self.menu = False, None, None, None
+        self.t0, self.btn_hover, self.menu_hover = time.time(), None, None
+        self.cur_off, self.cur_alpha, self.cgen, self.mgen = 0.0, float(REST_ALPHA), 0, 0
         self.cv.bind("<ButtonPress-1>", self.on_press)
         self.cv.bind("<B1-Motion>", self.on_move)
         self.cv.bind("<ButtonRelease-1>", self.on_release)
-        self.cv.bind("<Enter>", lambda e: self.set_hover(True))
-        self.cv.bind("<Leave>", lambda e: self.set_hover(False))
-        self.cv.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
-        self.menu = tk.Menu(self.root, tearoff=0)
-        for label, cmd in (("▶  Start / next", "go"), ("⏸  Pause", "pause"), ("▶  Resume", "resume"),
-                           ("⏭  Skip break", "skip"), ("➕  5 more minutes", "ext5"), ("➕  10 more minutes", "ext10")):
-            self.menu.add_command(label=label, command=lambda c=cmd: self.send(c))
-        self.menu.add_separator()
-        self.menu.add_command(label="✖  Hide the clock", command=self.root.destroy)
+        self.cv.bind("<Enter>", lambda e: setattr(self, "hover", True))
+        self.cv.bind("<Leave>", lambda e: setattr(self, "hover", False))
+        self.cv.bind("<Button-3>", lambda e: self.toggle_menu())
         threading.Thread(target=self.listen, daemon=True).start()
         self.poll()
         self.animate()
@@ -234,21 +258,20 @@ class Bubble:
 
     def bring_front(self):
         self.root.attributes("-topmost", True)
-        self.root.deiconify()
         if not self.card:
             self.toggle_card()
 
     # ---------- position ----------
     def saved_pos(self):
-        x, y = self.root.winfo_screenwidth() - SZ - 40, self.root.winfo_screenheight() - SZ - 120
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x, y = sw - W - 40, sh - H - 120
         try:
             with open(POS_FILE, encoding="utf-8") as f:
                 p = json.load(f)
                 x, y = int(p["x"]), int(p["y"])
         except Exception:
             pass
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        return max(0, min(sw - SZ, x)), max(0, min(sh - SZ, y))
+        return max(0, min(sw - W, x)), max(0, min(sh - H, y))
 
     def save_pos(self):
         try:
@@ -258,24 +281,25 @@ class Bubble:
             pass
 
     # ---------- state helpers ----------
+    def is_break(self):
+        return self.state.get("phase") in ("break", "long")
+
     def numbers(self):
         s = self.state
         if not self.ok or not s:
-            return None, 0, "Dream Routine is closed"
+            return None, 0, "Closed", "Open Dream Routine to start"
         now = time.time() * 1000 + self.offset
         if s.get("mode") == "stopwatch":
             el = s.get("swAcc", 0) + ((now - s.get("swStart", 0)) / 1000 if s.get("running") else 0)
-            return el, (el % 3600) / 3600, "Stopwatch"
+            return el, (el % 3600) / 3600, "Stopwatch", "running" if s.get("running") else "paused"
         total = max(1, s.get("total", 1))
         if not s.get("active"):
-            return total, 0, "Ready to focus"
+            return total, 0, "Ready", "Start when you are"
         rem = max(0, (s.get("endAt", 0) - now) / 1000) if s.get("running") else s.get("left", 0)
-        lbl = ("Long break" if s.get("phase") == "long" else "Break") if self.is_break() else f"Session {s.get('session', 1)} of {s.get('sessions', 1)}"
-        lbl += " · waiting for you" if s.get("waiting") else ("" if s.get("running") else " · paused")
-        return rem, 1 - rem / total, lbl
-
-    def is_break(self):
-        return self.state.get("phase") in ("break", "long")
+        head = ("Long break" if s.get("phase") == "long" else "Break") if self.is_break() else "Focus"
+        sub = f"Session {s.get('session', 1)} of {s.get('sessions', 1)}"
+        sub += " · waiting for you" if s.get("waiting") else ("" if s.get("running") else " · paused")
+        return rem, 1 - rem / total, head, sub
 
     def status(self, rem):
         s = self.state
@@ -289,25 +313,22 @@ class Bubble:
             return "last5"
         return "focus"
 
-    # ---------- icon + floating animation ----------
-    def set_hover(self, on):
-        self.hover = on
-
+    # ---------- smooth floating animation (window stays still; frames move in half-pixel steps) ----------
     def animate(self):
         if not self.drag:
-            bob = 0 if self.card else 3 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.2)
-            lift = -3 if self.hover else 0
-            rem, _, _ = self.numbers()
-            art = ("h_" if self.hover else "n_") + self.status(rem)
-            self.paint(art, self.bx, self.by + bob + lift)
-        self.root.after(33, self.animate)
+            target = -3.0 if self.hover else (0.0 if self.card else 3.2 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.6))
+            self.cur_off += (target - self.cur_off) * (0.18 if self.hover else 0.35)
+            self.cur_alpha += ((HOVER_ALPHA if (self.hover or self.card) else REST_ALPHA) - self.cur_alpha) * 0.2
+            rem, _, _, _ = self.numbers()
+            self.paint(("h_" if self.hover else "n_") + self.status(rem), self.cur_off)
+        self.root.after(30, self.animate)
 
-    def paint(self, art, x, y):
+    def paint(self, art, off):
         if self.layer.ok:
-            self.layer.show(art, x, y)
+            self.layer.show(art, off, self.bx, self.by, self.cur_alpha)
             return
-        self.root.geometry(f"+{int(x)}+{int(y)}")
-        if art != self.art:  # simple mode: PNG on a colour key
+        self.root.geometry(f"+{int(self.bx)}+{int(self.by + round(off))}")
+        if art != self.art:
             self.art = art
             if art not in self.pngs:
                 try:
@@ -316,9 +337,9 @@ class Bubble:
                     self.pngs[art] = None
             self.cv.delete("all")
             if self.pngs[art]:
-                self.cv.create_image(SZ / 2, SZ / 2, image=self.pngs[art])
+                self.cv.create_image(W / 2, H / 2, image=self.pngs[art])
             else:
-                self.cv.create_text(SZ / 2, SZ / 2, text="⏰", font=("Segoe UI Emoji", 24))
+                self.cv.create_text(W / 2, H / 2, text="⏰", font=("Segoe UI Emoji", 24))
 
     # ---------- mouse ----------
     def on_press(self, e):
@@ -333,15 +354,20 @@ class Bubble:
             d["moved"] = True
         if d["moved"]:
             self.bx, self.by = d["bx"] + dx, d["by"] + dy
-            rem, _, _ = self.numbers()
-            self.paint("h_" + self.status(rem), self.bx, self.by)
+            if not self.layer.ok:
+                self.root.geometry(f"+{self.bx}+{self.by}")
+            rem, _, _, _ = self.numbers()
+            self.paint("h_" + self.status(rem), self.cur_off)
             if self.card:
-                self.place_card()
+                self.place(self.card, CARD_W, CARD_H)
+            if self.menu:
+                self.close_menu()
 
     def on_release(self, e):
         d, self.drag = self.drag, None
         if d and d["moved"]:
             return self.save_pos()
+        self.close_menu()
         self.toggle_card()
 
     # ---------- data ----------
@@ -359,35 +385,26 @@ class Bubble:
             self.ok = False
         self.root.after(1000, self.poll)
 
+    def place(self, win, w, h, below=False):
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x = self.bx - w - 4 if self.bx + W + w + 4 > sw else self.bx + W - 6
+        y = self.by + (H - h) / 2 if not below else self.by + 24
+        y = min(max(8, y), sh - h - 48)
+        win.geometry(f"{w}x{h}+{int(x)}+{int(y)}")
+
     # ---------- the details card ----------
     def toggle_card(self):
         if self.card:
             self.card.destroy()
             self.card = None
             return
-        c = tk.Toplevel(self.root)
-        c.overrideredirect(True)
-        c.attributes("-topmost", True)
-        try:
-            c.wm_attributes("-transparentcolor", KEY)
-        except tk.TclError:
-            pass
-        c.configure(bg=KEY)
-        self.card = c
-        self.ccv = tk.Canvas(c, width=CARD_W, height=CARD_H, bg=KEY, highlightthickness=0, bd=0)
-        self.ccv.pack()
-        self.cgen = getattr(self, 'cgen', 0) + 1
+        self.card, self.ccv = popup_window(self.root, CARD_W, CARD_H)
+        self.cgen += 1
         self.ccv.bind("<Motion>", self.card_motion)
         self.ccv.bind("<Leave>", lambda e: self.card_motion(None))
         self.ccv.bind("<Button-1>", self.card_click)
-        self.place_card()
+        self.place(self.card, CARD_W, CARD_H)
         self.draw_card(gen=self.cgen)
-
-    def place_card(self):
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x = self.bx - CARD_W - 6 if self.bx + SZ + CARD_W + 6 > sw else self.bx + SZ + 2
-        y = min(max(8, self.by + SZ / 2 - CARD_H / 2), sh - CARD_H - 48)
-        self.card.geometry(f"{CARD_W}x{CARD_H}+{int(x)}+{int(y)}")
 
     def buttons(self):
         s = self.state
@@ -399,7 +416,8 @@ class Bubble:
         if self.is_break():
             if s.get("waiting"):
                 return [("☕  Start break", "go", True), ("⏭  Skip break", "skip", False)]
-            return [("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True), ("⏭  Skip break", "skip", False)]
+            first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
+            return [first, ("⏭  Skip break", "skip", False)]
         if s.get("waiting"):
             return [("▶  Start session", "go", True)]
         first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
@@ -414,62 +432,159 @@ class Bubble:
         if hit != self.btn_hover:
             self.btn_hover = hit
             self.ccv.config(cursor="hand2" if hit else "")
-            self.draw_card(once=True)
+            self.draw_card()
 
     def card_click(self, e):
-        if CARD_W - 34 <= e.x <= CARD_W - 8 and 8 <= e.y <= 34:
-            return self.toggle_card()
         for x0, y0, x1, y1, cmd in getattr(self, "hits", []):
             if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+                if cmd == "close":
+                    return self.toggle_card()
                 self.send(cmd)
-                self.ccv.after(120, lambda: self.draw_card(once=True))
+                self.ccv.after(150, self.draw_card)
 
-    def draw_card(self, once=False, gen=None):
+    def draw_card(self, gen=None):
         if not self.card or (gen is not None and gen != self.cgen):
             return
         cv, s = self.ccv, self.state
         cv.delete("all")
-        rem, prog, lbl = self.numbers()
+        rem, prog, head, sub = self.numbers()
         st = self.status(rem)
-        col = DOT.get(st, "#5e5ce6")
-        # shadow + body + top highlight (layered look like the app's glass cards)
-        rounded(cv, 3, 5, CARD_W - 1, CARD_H - 1, 18, fill="#0d0c1c", outline="")
-        rounded(cv, 1, 1, CARD_W - 3, CARD_H - 4, 18, fill=C["bg"], outline=C["line"], width=1)
-        rounded(cv, 2, 2, CARD_W - 4, 46, 16, fill=C["bg2"], outline="")
-        cv.create_rectangle(2, 30, CARD_W - 4, 46, fill=C["bg"], outline="")
-        cv.create_rectangle(14, 4, CARD_W - 16, 5, fill=col, outline="")   # accent line
-        # header: status dot + subject + close
-        cv.create_oval(16, 15, 26, 25, fill=col, outline="")
+        col = DOT[st]
+        Wd, Hd = CARD_W, CARD_H
+        # layered body: shadow, card, header band, accent line
+        rounded(cv, 4, 6, Wd - 1, Hd - 1, 20, fill=C["shadow"], outline="")
+        rounded(cv, 1, 1, Wd - 4, Hd - 5, 20, fill=C["bg"], outline=C["line"], width=1)
+        rounded(cv, 2, 2, Wd - 5, 48, 19, fill=C["head"], outline="")
+        cv.create_rectangle(2, 32, Wd - 5, 48, fill=C["head"], outline="")
+        cv.create_line(2, 48, Wd - 5, 48, fill=C["line"])
+        rounded(cv, 22, 1, Wd - 26, 4, 2, fill=col, outline="")
+        # header: dot · subject ................. state pill · ✕
+        cv.create_oval(16, 19, 26, 29, fill=col, outline="")
         title = (s.get("label") or "Focus") if (self.ok and s) else "Dream Routine"
-        cv.create_text(34, 20, text=title, anchor="w", fill=C["fg"], font=self.f_title)
-        cv.create_text(CARD_W - 21, 20, text="✕", fill=C["mut"], font=self.f_title)
-        # time + status
-        cv.create_text(16, 62, text=mmss(rem) if rem is not None else "--:--", anchor="w", fill=C["fg"], font=self.f_time)
-        cv.create_text(CARD_W - 16, 66, text=lbl.split(" · ")[0], anchor="e", fill=col, font=self.f_btn)
-        extra = " · ".join(lbl.split(" · ")[1:])
-        cv.create_text(16, 88, text=extra or ("Focus on one thing" if st == "focus" else ""), anchor="w", fill=C["mut"], font=self.f_small)
+        cv.create_text(34, 24, text=title, anchor="w", fill=C["fg"], font=self.f_title)
+        pill_w = self.f_small.measure(head) + 20
+        px1 = Wd - 44
+        rounded(cv, px1 - pill_w, 13, px1, 35, 11, fill=C["bg"], outline=col)
+        cv.create_text(px1 - pill_w / 2, 24, text=head, fill=col, font=self.f_small)
+        xh = self.btn_hover == "close"
+        cv.create_oval(Wd - 37, 11, Wd - 13, 35, fill=C["ghost_h"] if xh else C["head"], outline="")
+        cv.create_text(Wd - 25, 23, text="✕", fill=C["fg"] if xh else C["mut"], font=self.f_small)
+        hits = [(Wd - 37, 11, Wd - 13, 35, "close")]
+        # time + status line
+        cv.create_text(16, 76, text=mmss(rem) if rem is not None else "--:--", anchor="w", fill=C["fg"], font=self.f_time)
+        cv.create_text(Wd - 18, 70, text=f"{round(prog * 100)}%" if prog > 0 else "", anchor="e", fill=C["mut"], font=self.f_state)
+        cv.create_text(Wd - 18, 88, text="left" if prog > 0 and st != "none" else "", anchor="e", fill=C["dim"], font=self.f_small)
+        cv.create_text(17, 104, text=sub, anchor="w", fill=C["mut"], font=self.f_small)
         # progress bar
-        rounded(cv, 16, 100, CARD_W - 18, 106, 3, fill=C["track"], outline="")
+        rounded(cv, 16, 116, Wd - 20, 122, 3, fill=C["track"], outline="")
         if prog > 0:
-            rounded(cv, 16, 100, max(22, 16 + (CARD_W - 34) * min(1, prog)), 106, 3, fill=col, outline="")
-        # buttons
-        self.hits = []
+            rounded(cv, 16, 116, max(22, 16 + (Wd - 36) * min(1, prog)), 122, 3, fill=col, outline="")
+        # buttons (shadowed pills, lift on hover)
         btns = self.buttons()
-        if not btns:
-            cv.create_text(16, 132, text="Open Dream Routine to start a session", anchor="w", fill=C["mut"], font=self.f_small)
-        x = 16
+        x, y = 16, 134
         for text, cmd, primary in btns:
-            bw = self.f_btn.measure(text) + 26
+            bw = self.f_btn.measure(text) + 28
             hov = self.btn_hover == cmd
             fill = (C["acc_h"] if hov else C["acc"]) if primary else (C["ghost_h"] if hov else C["ghost"])
-            y0 = 118 - (2 if hov else 0)
-            rounded(cv, x, y0 + 3, x + bw, y0 + 33, 12, fill="#0d0c1c", outline="")          # button shadow
-            rounded(cv, x, y0, x + bw, y0 + 30, 12, fill=fill, outline="#5a57a0" if (hov and not primary) else "")
-            cv.create_text(x + bw / 2, y0 + 15, text=text, fill=C["fg"], font=self.f_btn)
-            self.hits.append((x, 114, x + bw, 152, cmd))
+            lift = 2 if hov else 0
+            rounded(cv, x, y + 3, x + bw, y + 31, 12, fill=C["shadow"], outline="")
+            rounded(cv, x, y - lift, x + bw, y + 28 - lift, 12, fill=fill, outline="#6a66b8" if (hov and not primary) else "")
+            cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=C["fg"], font=self.f_btn)
+            hits.append((x, y - 4, x + bw, y + 32, cmd))
             x += bw + 8
-        if not once and gen is not None:
+        if not btns:
+            cv.create_text(16, y + 14, text="Open Dream Routine to start a session", anchor="w", fill=C["mut"], font=self.f_small)
+        self.hits = hits
+        if gen is not None:
             self.root.after(250, lambda: self.draw_card(gen=gen))
+
+    # ---------- styled right-click menu ----------
+    def menu_items(self):
+        s = self.state
+        items = []
+        if self.ok and s:
+            if not s.get("active"):
+                items.append(("▶", "Start focus", "start"))
+            elif s.get("waiting"):
+                items.append(("▶", "Start next", "go"))
+            elif s.get("running"):
+                items.append(("⏸", "Pause", "pause"))
+            else:
+                items.append(("▶", "Resume", "resume"))
+            if self.is_break():
+                items.append(("⏭", "Skip break", "skip"))
+            elif s.get("active") and s.get("mode") == "timer":
+                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10")]
+        items += [("▤", "Show details", "details"), ("—", "", None), ("✕", "Hide the clock", "hide")]
+        return items
+
+    def toggle_menu(self):
+        if self.menu:
+            return self.close_menu()
+        items = self.menu_items()
+        mh = 16 + sum(10 if cmd is None else 34 for _, _, cmd in items)
+        self.menu, self.mcv = popup_window(self.root, 210, mh)
+        self.mgen += 1
+        self.mitems, self.menu_hover = items, None
+        self.mcv.bind("<Motion>", self.menu_motion)
+        self.mcv.bind("<Leave>", lambda e: (self.menu_motion(None), self.root.after(900, lambda g=self.mgen: self.menu_auto_close(g))))
+        self.mcv.bind("<Button-1>", self.menu_click)
+        self.place(self.menu, 210, mh, below=True)
+        self.draw_menu()
+
+    def menu_auto_close(self, gen):
+        if self.menu and gen == self.mgen and self.menu_hover is None:
+            self.close_menu()
+
+    def close_menu(self):
+        if self.menu:
+            self.menu.destroy()
+            self.menu = None
+
+    def menu_rows(self):
+        y, rows = 8, []
+        for icon, label, cmd in self.mitems:
+            h = 10 if cmd is None else 34
+            rows.append((y, y + h, icon, label, cmd))
+            y += h
+        return rows
+
+    def menu_motion(self, e):
+        hit = None
+        if e is not None:
+            for y0, y1, _, _, cmd in self.menu_rows():
+                if cmd and y0 <= e.y < y1:
+                    hit = cmd
+        if hit != self.menu_hover:
+            self.menu_hover = hit
+            self.mcv.config(cursor="hand2" if hit else "")
+            self.draw_menu()
+
+    def menu_click(self, e):
+        for y0, y1, _, _, cmd in self.menu_rows():
+            if cmd and y0 <= e.y < y1:
+                self.close_menu()
+                if cmd == "hide":
+                    return self.root.destroy()
+                if cmd == "details":
+                    return None if self.card else self.toggle_card()
+                return self.send(cmd)
+
+    def draw_menu(self):
+        cv = self.mcv
+        cv.delete("all")
+        mw, mh = 210, int(cv.cget("height"))
+        rounded(cv, 4, 6, mw - 1, mh - 1, 16, fill=C["shadow"], outline="")
+        rounded(cv, 1, 1, mw - 4, mh - 5, 16, fill=C["bg"], outline=C["line"])
+        for y0, y1, icon, label, cmd in self.menu_rows():
+            if cmd is None:
+                cv.create_line(14, (y0 + y1) / 2, mw - 18, (y0 + y1) / 2, fill=C["line"])
+                continue
+            hov = self.menu_hover == cmd
+            if hov:
+                rounded(cv, 7, y0 + 2, mw - 10, y1 - 2, 10, fill=C["acc"] if cmd != "hide" else "#5a2a3a", outline="")
+            cv.create_text(26, (y0 + y1) / 2, text=icon, fill=C["fg"] if hov else C["mut"], font=self.f_menu)
+            cv.create_text(46, (y0 + y1) / 2, text=label, anchor="w", fill=C["fg"], font=self.f_menu)
 
     def run(self):
         self.root.mainloop()

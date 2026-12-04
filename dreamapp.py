@@ -802,6 +802,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"cmds": cmds})
             if p == "/api/widget/launch":
                 return self._json({"ok": launch_widget()})
+            if p == "/api/widget/stop":
+                stop_widget()
+                WIDGET["seen"] = 0
+                return self._json({"ok": True})
             if p == "/api/logout":
                 tok = self._token()
                 if tok:
@@ -1092,6 +1096,7 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .fab{bottom:110px}
 .partbtn{background:linear-gradient(180deg,#ffe066,#ffd60a)!important;color:#1d1d1f!important}
 .stepin{width:64px;text-align:center;font-size:18px;font-weight:700;padding:4px 6px;border-radius:10px}
+.bubon{box-shadow:0 0 0 2px rgba(48,209,88,.55)!important}
 .qbadge{font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:20px;white-space:nowrap}
 .qb-new{background:rgba(10,132,255,.2);color:#64a8ff}.qb-low{background:rgba(255,69,58,.2);color:#ff6961}
 .qb-mid{background:rgba(255,214,10,.2);color:#ffd60a}.qb-good{background:rgba(48,209,88,.18);color:#30d158}
@@ -1278,6 +1283,7 @@ async function boot(){
   STATE.blocks=(await api('/api/schedule')).blocks;
   try{STATE.tips=await api('/api/tips');}catch(e){STATE.tips=[];}
   try{if(localStorage.getItem('dr_bubble')==='1')launchBubble(true);}catch(e){}
+  setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
@@ -1299,7 +1305,7 @@ async function tick(){
       toast('↻ Synced latest changes');if(!STATE.editing)go(STATE.view,true);}
     STATE.fp=r.fp;$('#sync').innerHTML='<span class="dot ok"></span>Synced <span id="synclbl">just now</span>';
   }catch(e){if(e.message!=='signed out')$('#sync').innerHTML='<span class="dot bad"></span>Offline — retrying';}
-  checkSchedule();
+  checkSchedule();bubbleStatus();
 }
 const DAYS=['sun','mon','tue','wed','thu','fri','sat'];
 function dayMatch(spec,d){spec=(spec||'daily').toLowerCase();if(spec==='daily')return true;if(spec==='weekdays')return d>=1&&d<=5;if(spec==='weekends')return d===0||d===6;return spec.split(',').map(x=>x.trim()).includes(DAYS[d]);}
@@ -1576,9 +1582,14 @@ async function pushTimerState(){
   try{const r=await fetch('/api/timerstate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:st})});
     if(r.ok){const j=await r.json();(j.cmds||[]).forEach(timerAction);}}catch(e){}
   _pushBusy=false;}
+async function bubbleStatus(){try{const st=await api('/api/widget/status');STATE.bubbleOn=!!st.alive;}catch(e){}updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return STATE.bubbleOn;}
+const bubbleLabel=()=>STATE.bubbleOn?'🫧 Bubble: <b style="color:#30d158">On</b>':'🫧 Bubble: Off';
+async function toggleBubble(){if(STATE.bubbleOn){try{await api('/api/widget/stop',{});}catch(e){}try{localStorage.setItem('dr_bubble','0');}catch(e){}
+    STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
+  launchBubble();}
 async function launchBubble(silent){try{const r=await api('/api/widget/launch',{});try{localStorage.setItem('dr_bubble','1');}catch(e){}if(silent)return;
     if(r.ok){toast('🫧 Starting the desktop bubble…');setTimeout(async()=>{try{const st=await api('/api/widget/status');
-      if(st.alive)toast('🫧 Desktop bubble is running — look at the bottom-right of your screen');
+      if(st.alive){STATE.bubbleOn=true;updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();toast('🫧 Desktop bubble is on — it floats on top of every app');}
       else{toast('🫧 The bubble did not start'+(st.log?': '+st.log.trim().split('\n').pop():'')+' — opening the browser pop-out instead','err');popOut();}}catch(e){}},4500);return;}toast(r.ok?'🫧 Desktop bubble started — it floats over every app':'Could not start the bubble (is tools/timer_widget.pyw there?)',r.ok?'':'err');}catch(e){toast(e.message,'err');}}
 /* ---------- 🪟 pop-out timer (Dec 4, his ask): always-on-top window above other apps (Document Picture-in-Picture) ---------- */
 let _pipKey='';
@@ -1656,13 +1667,13 @@ function updFloat(force){
   if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
   else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
-  btns+=`<button data-f="pop" class="ghost" title="Desktop bubble: borderless timer on top of every app">🫧</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button>`;
+  btns+=`<button data-f="pop" class="ghost ${STATE.bubbleOn?'bubon':''}" title="Desktop bubble is ${STATE.bubbleOn?'ON — click to turn it off':'OFF — click to turn it on'}">🫧</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button>`;
   if(fmin){f.innerHTML=`<div class="tf-bubble" data-f="expand" title="Tap to open the timer · drag to move"><span class="tf-bemo">${T.phase==='break'||T.phase==='long'?'☕':T.running?'⏱️':'⏸'}</span><span class="tf-bt" data-tt>${displayTime()}</span></div>`;
     f.querySelector('[data-f="expand"]').onclick=()=>{if(f._justDragged)return;try{localStorage.setItem('dr_fmin','0');}catch(e){}updFloat(true);};return;}
   f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
   f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
     if(a==='open'){if(f._justDragged)return;return go('focus');}
-    if(a==='pop')return launchBubble();
+    if(a==='pop')return toggleBubble();
     if(a==='desk')return launchBubble();
     if(a==='min'){try{localStorage.setItem('dr_fmin','1');}catch(e){}return updFloat(true);}
     if(a==='start'){T.mode='timer';T.session=1;beginWork();}
@@ -1712,7 +1723,7 @@ async function vFocus(m){
      <circle id="bigring" data-c="${circ}" cx="150" cy="150" r="136" fill="none" stroke="${T.phase==='break'||T.phase==='long'?'var(--ok)':'var(--acc)'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 150 150)"/></svg>
     <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
      ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
-   <div class="row center">${ctrls}<button class="ghost" id="tPop" title="Borderless always-on-top timer bubble that floats over every app">🫧 Desktop bubble</button></div>
+   <div class="row center">${ctrls}<button class="ghost ${STATE.bubbleOn?'bubon':''}" id="tPop" title="Borderless always-on-top timer that floats over every app — click to turn on/off">${bubbleLabel()}</button></div>
    ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
     <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}</div>`:''}
@@ -1741,7 +1752,7 @@ async function vFocus(m){
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
-  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>launchBubble());
+  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>toggleBubble());
   on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
   on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
