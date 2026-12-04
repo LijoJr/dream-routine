@@ -105,8 +105,11 @@ class Layered:
         self.ok = False
         if not ctypes or not hasattr(ctypes, "windll"):
             return
+        if os.path.exists(os.path.join(APP_DIR, "config", "widget.simple")):
+            log("simple mode forced (config/widget.simple exists)")
+            return
         try:
-            u, g = ctypes.windll.user32, ctypes.windll.gdi32
+            u, g = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32", use_last_error=True)
             self.u, self.g = u, g
 
             class BLEND(ctypes.Structure):
@@ -124,6 +127,7 @@ class Layered:
 
             self.BI, self.blend = BI, BLEND(0, 0, 255, 1)
             u.GetParent.restype, u.GetParent.argtypes = wintypes.HWND, [wintypes.HWND]
+            u.IsWindowVisible.restype, u.IsWindowVisible.argtypes = wintypes.BOOL, [wintypes.HWND]
             u.GetWindowLongW.restype, u.GetWindowLongW.argtypes = ctypes.c_long, [wintypes.HWND, ctypes.c_int]
             u.SetWindowLongW.restype, u.SetWindowLongW.argtypes = ctypes.c_long, [wintypes.HWND, ctypes.c_int, ctypes.c_long]
             u.UpdateLayeredWindow.restype = wintypes.BOOL
@@ -143,7 +147,16 @@ class Layered:
                 if name.endswith(".bgra"):
                     with open(os.path.join(ART, name), "rb") as f:
                         self.dcs[name[6:-5]] = self._dc(f.read())   # "clock_n_focus.bgra" -> "n_focus"
-            self.ok = bool(self.dcs) and self.show("n_none", 100, 100)
+            x, y = root.winfo_x(), root.winfo_y()
+            res = self.show("n_none", x, y)
+            err = ctypes.get_last_error()
+            vis = bool(u.IsWindowVisible(self.hwnd))
+            log(f"start: hwnd={self.hwnd} tk_id={root.winfo_id()} ex=0x{u.GetWindowLongW(self.hwnd, -20) & 0xffffffff:08x} "
+                f"art={len(self.dcs)} ulw={res} err={err} visible={vis} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
+            self.ok = bool(self.dcs) and res and vis
+            if not self.ok:  # undo the layered style so the simple mode can draw normally
+                u.SetWindowLongW(self.hwnd, -20, ex)
+                log("layered drawing failed -> simple mode")
         except Exception as e:
             log(f"layered window unavailable, using simple mode: {e}")
             self.ok = False
