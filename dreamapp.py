@@ -178,6 +178,10 @@ def md_files(folder):
 # ---------------- auth ----------------
 AUTH_REL = A("config/auth.json")
 SESSIONS = {}
+# 🫧 desktop bubble widget (tools/timer_widget.pyw): the browser pushes its timer state here every second,
+# the widget reads it with a per-run token (config/widget.token) and can queue simple commands.
+WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
+WIDGET_CMDS = {"pause", "resume", "ext5", "go", "start"}
 FAILS = []
 LOCK = threading.Lock()
 
@@ -681,6 +685,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 st = load_settings()
                 return self._json({"authed": bool(u), "user": u or "", "setup_needed": not auth_exists(),
                                    "look": {"theme": st["theme"], "accent": st["accent"], "accent2": st["accent2"]}})
+            if p == "/api/widget/state":
+                if not hmac.compare_digest(self.headers.get("X-Widget-Token", ""), WIDGET["token"]):
+                    return self._send(403, "bad widget token")
+                return self._json({"state": WIDGET["state"], "now": time.time() * 1000})
             if not self._user():
                 return self._send(401, "sign in required")
             if p == "/api/settings":
@@ -771,9 +779,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.8)
                 return self._send(401, "Wrong username or password")
 
+            if p == "/api/widget/cmd":
+                if not hmac.compare_digest(self.headers.get("X-Widget-Token", ""), WIDGET["token"]):
+                    return self._send(403, "bad widget token")
+                cmd = str(b.get("cmd", ""))
+                if cmd in WIDGET_CMDS:
+                    with LOCK:
+                        WIDGET["cmds"] = (WIDGET["cmds"] + [cmd])[-5:]
+                return self._json({"ok": True})
+
             user = self._user()
             if not user:
                 return self._send(401, "sign in required")
+            if p == "/api/timerstate":
+                with LOCK:
+                    WIDGET["state"] = b.get("state", {}) if isinstance(b.get("state"), dict) else {}
+                    cmds, WIDGET["cmds"] = WIDGET["cmds"], []
+                return self._json({"cmds": cmds})
+            if p == "/api/widget/launch":
+                return self._json({"ok": launch_widget()})
             if p == "/api/logout":
                 tok = self._token()
                 if tok:
@@ -1201,7 +1225,7 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)
 
 /* ---------- auth ---------- */
 function showAuth(mode){
-  STATE.loops.forEach(clearInterval);STATE.loops=[];
+  STATE.loops.forEach(clearInterval);STATE.loops=[];if(STATE.wk){STATE.wk.terminate();STATE.wk=null;}
   $('#app').hidden=true;const a=$('#auth');a.hidden=false;const setup=mode==='setup';
   let nm='';try{nm=localStorage.getItem('dr_name')||'';}catch(e){}
   const hr=new Date().getHours(),greet=hr<5?'Late night, still going':hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
@@ -1249,6 +1273,7 @@ async function boot(){
   askNotifyPermission();
   STATE.blocks=(await api('/api/schedule')).blocks;
   try{STATE.tips=await api('/api/tips');}catch(e){STATE.tips=[];}
+  try{if(localStorage.getItem('dr_bubble')==='1')launchBubble(true);}catch(e){}
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
@@ -1257,7 +1282,11 @@ async function boot(){
 }
 
 /* ---------- sync + schedule loop ---------- */
-function startLoops(){STATE.loops.forEach(clearInterval);STATE.loops=[setInterval(tick,(S.refresh_seconds||10)*1000),setInterval(clock,1000)];tick();clock();}
+function startLoops(){STATE.loops.forEach(clearInterval);STATE.loops=[setInterval(tick,(S.refresh_seconds||10)*1000)];
+  /* 1-second clock from a Web Worker: keeps the timer, alerts and the desktop bubble live while the window is minimized */
+  try{if(STATE.wk)STATE.wk.terminate();STATE.wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),1000)'],{type:'text/javascript'})));STATE.wk.onmessage=()=>clock();}
+  catch(e){STATE.loops.push(setInterval(clock,1000));}
+  tick();clock();}
 async function tick(){
   try{const r=await api('/api/sync');STATE.lastSync=Date.now();
     if(STATE.fp&&r.fp!==STATE.fp){
@@ -1522,8 +1551,26 @@ function timerTick(){
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
   if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
-  updFloat();updPip();
+  updFloat();updPip();pushTimerState();
 }
+/* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
+function timerAction(a){const sw=T.mode==='stopwatch';
+  if(a==='start'){if(timerActive()||swActive())return;T.mode='timer';T.session=1;beginWork();}
+  else if(a==='go'){if(T.waiting)startWaiting();else return;}
+  else if(a==='pause'){if(!T.running)return;if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
+  else if(a==='resume'){if(T.running||T.waiting||!(timerActive()||swActive()))return;if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+  else if(a==='ext5')return extendTimer(5);
+  refreshFocusViews();updFloat(true);updPip(true);}
+let _pushBusy=false;
+async function pushTimerState(){
+  if(_pushBusy||!S)return;_pushBusy=true;
+  const act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
+  const st={mode:T.mode,phase:T.phase,running:!!T.running,waiting:!!T.waiting,active:act,label:T.label||'',session:T.session,sessions:C().sessions,
+    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work};
+  try{const r=await fetch('/api/timerstate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:st})});
+    if(r.ok){const j=await r.json();(j.cmds||[]).forEach(timerAction);}}catch(e){}
+  _pushBusy=false;}
+async function launchBubble(silent){try{const r=await api('/api/widget/launch',{});try{localStorage.setItem('dr_bubble','1');}catch(e){}if(silent)return;toast(r.ok?'🫧 Desktop bubble started — it floats over every app':'Could not start the bubble (is tools/timer_widget.pyw there?)',r.ok?'':'err');}catch(e){toast(e.message,'err');}}
 /* ---------- 🪟 pop-out timer (Dec 4, his ask): always-on-top window above other apps (Document Picture-in-Picture) ---------- */
 let _pipKey='';
 async function popOut(){
@@ -1600,13 +1647,14 @@ function updFloat(force){
   if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
   else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
-  btns+=`<button data-f="pop" class="ghost" title="Pop out: always-on-top timer over other apps">🪟</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button>`;
+  btns+=`<button data-f="pop" class="ghost" title="Pop out: always-on-top timer over other apps">🪟</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button><button data-f="desk" class="ghost" title="Desktop bubble: borderless, always on top of every app">🫧</button>`;
   if(fmin){f.innerHTML=`<div class="tf-bubble" data-f="expand" title="Tap to open the timer · drag to move"><span class="tf-bemo">${T.phase==='break'||T.phase==='long'?'☕':T.running?'⏱️':'⏸'}</span><span class="tf-bt" data-tt>${displayTime()}</span></div>`;
     f.querySelector('[data-f="expand"]').onclick=()=>{if(f._justDragged)return;try{localStorage.setItem('dr_fmin','0');}catch(e){}updFloat(true);};return;}
   f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
   f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
     if(a==='open'){if(f._justDragged)return;return go('focus');}
     if(a==='pop')return popOut();
+    if(a==='desk')return launchBubble();
     if(a==='min'){try{localStorage.setItem('dr_fmin','1');}catch(e){}return updFloat(true);}
     if(a==='start'){T.mode='timer';T.session=1;beginWork();}
     else if(a==='go')startWaiting();
@@ -2066,6 +2114,24 @@ boot();
 </script></body></html>"""
 
 
+def launch_widget():
+    """Start the desktop bubble (Windows: pythonw, no console). Single-instance is handled by the widget."""
+    import subprocess, sys
+    script = os.path.join(APP_DIR, "tools", "timer_widget.pyw")
+    if not os.path.exists(script):
+        return False
+    exe = sys.executable
+    w = os.path.join(os.path.dirname(exe), "pythonw.exe")
+    if os.name == "nt" and os.path.exists(w):
+        exe = w
+    flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen([exe, script, f"http://127.0.0.1:{PORT}"], cwd=APP_DIR, creationflags=flags, close_fds=True)
+        return True
+    except Exception:
+        return False
+
+
 def seed_starter():
     """Fresh install only (no 03-Daily-Routine.md yet): copy starter/ templates into place. Never overwrites."""
     import shutil
@@ -2088,5 +2154,9 @@ def seed_starter():
 
 if __name__ == "__main__":
     seed_starter()
+    try:
+        write(A("config/widget.token"), WIDGET["token"])
+    except Exception:
+        pass
     print(f"Dream Routine app → http://localhost:{PORT}   (close this window to stop)")
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

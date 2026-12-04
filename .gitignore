@@ -4,6 +4,8 @@
 /config/auth.json
 # personal settings (name, milestones, reminders) — template is config/settings.example.json
 /config/settings.json
+/config/widget.token
+/config/widget.pos
 
 # progress + logs + study content
 /data/

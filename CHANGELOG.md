@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.8.0 — 2026-12-05
+- feat: 🫧 desktop bubble (`tools/timer_widget.pyw`, tkinter, no extra installs) — a borderless, round, always-on-top timer with NO browser title bar that floats over every app: time + progress ring, colour by state, tap to open a ▶ ⏸ +5 pill, drag anywhere (position saved), right-click menu. Start it from 🫧 on the floating timer; it then re-opens automatically with the app
+- feat: the app pushes its timer state every second (`/api/timerstate`); the bubble reads it with a per-run token (`config/widget.token`, never committed) and queues commands (`/api/widget/cmd`, whitelist only)
+- fix: the 1-second clock now runs from a Web Worker, so the timer, alerts and the bubble stay live while the app window is minimized
+
 ## v2.7.0 — 2026-12-05
 - feat: ➖ shrink the floating timer to a round chat-style bubble (icon + time; gently pulses while running); tap the bubble to open it again; still draggable; remembered across restarts
 - feat: ➖ / ⤢ in the pop-out window shrinks it to just the time and back
