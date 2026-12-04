@@ -42,6 +42,9 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.9.0 — 2026-12-05
+- style: 🫧 desktop bubble is now a floating alarm-clock icon (tools/clock.png): it bobs gently up and down, brightens + lifts on hover, and shows a small status dot (purple focus · green break · orange last 5 min · grey paused). Tap → a small rounded details card (subject, time, session, progress bar, ▶ ⏸ +5); tap again or ✕ to close. Drag + right-click menu unchanged
+
 ## v2.8.1 — 2026-12-05
 - fix: 🫧 replaces 🪟 everywhere (floater + Focus page) — it opens the borderless desktop bubble; the Edge pop-out (with its localhost bar) is now only a fallback if the bubble can't start
 - feat: the app checks 4 s after launch that the bubble is really running and shows why if not (bubble writes `config/widget.log`, e.g. "tkinter missing")
