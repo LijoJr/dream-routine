@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.8.1 — 2026-12-05
+- fix: 🫧 replaces 🪟 everywhere (floater + Focus page) — it opens the borderless desktop bubble; the Edge pop-out (with its localhost bar) is now only a fallback if the bubble can't start
+- feat: the app checks 4 s after launch that the bubble is really running and shows why if not (bubble writes `config/widget.log`, e.g. "tkinter missing")
+- style: smaller bubble (72 px) and smaller fonts
+
 ## v2.8.0 — 2026-12-05
 - feat: 🫧 desktop bubble (`tools/timer_widget.pyw`, tkinter, no extra installs) — a borderless, round, always-on-top timer with NO browser title bar that floats over every app: time + progress ring, colour by state, tap to open a ▶ ⏸ +5 pill, drag anywhere (position saved), right-click menu. Start it from 🫧 on the floating timer; it then re-opens automatically with the app
 - feat: the app pushes its timer state every second (`/api/timerstate`); the bubble reads it with a per-run token (`config/widget.token`, never committed) and queues commands (`/api/widget/cmd`, whitelist only)

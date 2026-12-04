@@ -11,7 +11,12 @@ import os
 import socket
 import sys
 import time
-import tkinter as tk
+try:
+    import tkinter as tk
+except Exception as _e:  # Python installed without Tcl/Tk
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "widget.log"), "a", encoding="utf-8") as _f:
+        _f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"tkinter missing: {_e} (reinstall Python with tcl/tk ticked)\n")
+    sys.exit(1)
 import urllib.request
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,7 +24,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788"
 TOKEN_FILE = os.path.join(APP_DIR, "config", "widget.token")
 POS_FILE = os.path.join(APP_DIR, "config", "widget.pos")
 KEY = "#010203"  # transparent colour (Windows)
-SIZE = 92        # bubble size (px)
+SIZE = 72        # bubble size (px)
 
 # ---- single instance: a tiny local socket acts as a lock ----
 _lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -195,15 +200,15 @@ class Bubble:
         cv.create_oval(4, 4, SIZE - 4, SIZE - 4, fill=col, outline="")
         cv.create_oval(8, 8, SIZE - 8, SIZE - 8, outline="#8f87e8", width=1)
         if prog > 0:
-            cv.create_arc(8, 8, SIZE - 8, SIZE - 8, start=90, extent=-359.9 * min(1, prog), style="arc", outline="#ffffff", width=4)
+            cv.create_arc(8, 8, SIZE - 8, SIZE - 8, start=90, extent=-359.9 * min(1, prog), style="arc", outline="#ffffff", width=3)
         icon = "☕" if s.get("phase") in ("break", "long") else ("⏸" if s.get("active") and not s.get("running") else "⏱")
-        cv.create_text(SIZE / 2, SIZE * 0.30, text=icon, fill="#ffffff", font=("Segoe UI Emoji", 10))
-        cv.create_text(SIZE / 2, SIZE * 0.53, text=mmss(rem) if rem is not None else "--:--", fill="#ffffff", font=("Segoe UI", 14, "bold"))
-        cv.create_text(SIZE / 2, SIZE * 0.74, text=lbl[:10], fill="#e6e6f0", font=("Segoe UI", 8))
+        cv.create_text(SIZE / 2, SIZE * 0.30, text=icon, fill="#ffffff", font=("Segoe UI Emoji", 8))
+        cv.create_text(SIZE / 2, SIZE * 0.53, text=mmss(rem) if rem is not None else "--:--", fill="#ffffff", font=("Segoe UI", 11, "bold"))
+        cv.create_text(SIZE / 2, SIZE * 0.74, text=lbl[:10], fill="#e6e6f0", font=("Segoe UI", 7))
         self.hits = []
         if self.open:
             label = (s.get("label") or "Focus")[:16] if s else "Dream Routine"
-            cv.create_text(SIZE + 10, SIZE * 0.28, text=label, anchor="w", fill="#ffffff", font=("Segoe UI", 10, "bold"))
+            cv.create_text(SIZE + 10, SIZE * 0.28, text=label, anchor="w", fill="#ffffff", font=("Segoe UI", 9, "bold"))
             if not self.ok:
                 cv.create_text(SIZE + 10, SIZE * 0.6, text="Open the app to start", anchor="w", fill="#bbbbcc", font=("Segoe UI", 9))
                 return
@@ -217,9 +222,9 @@ class Bubble:
                 btns = [("▶", "resume")] + ([("+5", "ext5")] if s.get("work") and s.get("mode") == "timer" else [])
             x = SIZE + 8
             for text, cmd in btns:
-                bw = 22 + 8 * len(text)
+                bw = 16 + 7 * len(text)
                 cv.create_rectangle(x, SIZE * 0.5, x + bw, SIZE * 0.82, fill="#0a84ff" if cmd in ("start", "go", "resume") else "#3a3956", outline="")
-                cv.create_text(x + bw / 2, SIZE * 0.66, text=text, fill="#ffffff", font=("Segoe UI", 10, "bold"))
+                cv.create_text(x + bw / 2, SIZE * 0.66, text=text, fill="#ffffff", font=("Segoe UI", 9, "bold"))
                 self.hits.append((x, x + bw, cmd))
                 x += bw + 6
 
@@ -232,4 +237,9 @@ class Bubble:
 
 
 if __name__ == "__main__":
-    Bubble().run()
+    try:
+        Bubble().run()
+    except Exception:
+        import traceback
+        with open(os.path.join(APP_DIR, "config", "widget.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + "\n")
