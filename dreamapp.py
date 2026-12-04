@@ -1526,12 +1526,17 @@ async function popOut(){
   if(STATE.pip){try{STATE.pip.focus();}catch(e){}return;}
   if(!('documentPictureInPicture' in window))return toast('Pop-out needs Microsoft Edge or Chrome 116+. Update the browser and try again.','err');
   try{
-    const pip=await window.documentPictureInPicture.requestWindow({width:300,height:150});
+    /* compact pill, same look as the in-app floater (Dec 5, his ask); preferInitialWindowPlacement = use this size, not the last one */
+    const pip=await window.documentPictureInPicture.requestWindow({width:360,height:84,preferInitialWindowPlacement:true});
     const st=pip.document.createElement('style');
-    st.textContent=`*{box-sizing:border-box}body{margin:0;height:100vh;font-family:"Segoe UI",system-ui,sans-serif;color:#fff;background:radial-gradient(120% 140% at 0% 0%,#3b2c8f,#12122a 60%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;user-select:none}
-      body.brk{background:radial-gradient(120% 140% at 0% 0%,#0f6b4a,#0f1a17 60%)}body.last5{background:radial-gradient(120% 140% at 0% 0%,#a55a00,#1e130a 60%)}
-      .t{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}.l{font-size:12px;opacity:.75;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .b{display:flex;gap:6px;margin-top:4px}button{border:0;border-radius:10px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;background:#0a84ff;color:#fff}
+    st.textContent=`*{box-sizing:border-box}html,body{margin:0;height:100%}
+      body{font-family:"Segoe UI",system-ui,sans-serif;color:#fff;background:#1c1b33;display:flex;align-items:center;justify-content:center;user-select:none;overflow:hidden}
+      .pill{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;width:100%;height:100%;border:2px solid rgba(10,132,255,.55);border-radius:14px;background:linear-gradient(135deg,rgba(94,92,230,.28),rgba(28,27,51,.95) 60%)}
+      body.brk .pill{border-color:rgba(48,209,88,.7);background:linear-gradient(135deg,rgba(48,209,88,.22),rgba(20,30,26,.95) 60%)}
+      body.last5 .pill{border-color:#ff9f0a;background:linear-gradient(135deg,rgba(255,159,10,.3),rgba(40,26,10,.95) 60%)}
+      .e{font-size:22px}.m{flex:1;min-width:0}.t{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+      .l{font-size:11.5px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .b{display:flex;gap:6px}button{border:0;border-radius:10px;padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;background:#0a84ff;color:#fff;white-space:nowrap}
       button.g{background:rgba(255,255,255,.16)}button.hot{background:#ff9f0a;color:#1d1d1f}`;
     pip.document.head.appendChild(st);pip.document.title='Focus timer';
     STATE.pip=pip;_pipKey='';
@@ -1548,10 +1553,10 @@ function updPip(force){
   if(key!==_pipKey||force){_pipKey=key;
     const lbl=!act?'Ready to focus':sw?'Stopwatch':work?`Session ${T.session}/${C().sessions}`:'Break';
     let btns='';
-    if(!act)btns='<button data-p="start">▶ Start</button>';
-    else if(T.waiting)btns=`<button data-p="go">${work?'▶ Start session':'☕ Start break'}</button>`;
-    else btns=(T.running?'<button class="g" data-p="pause">⏸ Pause</button>':'<button data-p="resume">▶ Resume</button>')+(work?`<button class="${last5?'hot':'g'}" data-p="ext5">+5 min</button>`:'');
-    d.body.innerHTML=`<div class="t" id="pt"></div><div class="l">${brk?'☕':'⏱️'} ${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div><div class="b">${btns}</div>`;
+    if(!act)btns='<button data-p="start" title="Start">▶</button>';
+    else if(T.waiting)btns=`<button data-p="go">${work?'▶ Start':'☕ Break'}</button>`;
+    else btns=(T.running?'<button class="g" data-p="pause" title="Pause">⏸</button>':'<button data-p="resume" title="Resume">▶</button>')+(work?`<button class="${last5?'hot':'g'}" data-p="ext5" title="Add 5 min">+5</button>`:'');
+    d.body.innerHTML=`<div class="pill"><span class="e">${brk?'☕':'⏱️'}</span><div class="m"><div class="t" id="pt"></div><div class="l">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div><div class="b">${btns}</div></div>`;
     d.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const a=b.dataset.p;
       if(a==='start'){T.mode='timer';T.session=1;beginWork();}
       else if(a==='go')startWaiting();

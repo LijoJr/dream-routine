@@ -42,6 +42,9 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.6.1 — 2026-12-05
+- style: pop-out timer is now a compact pill (360×84) that looks like the in-app floater: icon · time + label · ▶ ⏸ +5 buttons; asks the browser to use this size instead of the last remembered one
+
 ## v2.6.0 — 2026-12-04
 - feat: 🪟 pop-out timer — an always-on-top mini window (Document Picture-in-Picture) that floats over other apps, even when Dream Routine is minimized; live time, ▶ ⏸ +5 and start-waiting buttons; orange in the last 5 min, green on a break. Open it from 🪟 on the floater or "🪟 Pop out" on the Focus page
 - verified (shell back): Python + JS syntax, server endpoints (agenda, quiz stats, tips, schedule) and all four mind maps (start with 6 boxes, open to 74–113)
