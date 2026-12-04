@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.0.0 — 2026-12-05
+- feat: 🫧 3D floating clock — per-pixel-alpha layered window (Windows UpdateLayeredWindow via ctypes): smooth edges, soft drop shadow, glossy tile; hover = bigger + glow + lift; status dot baked in (art in tools/bubble/, 10 variants); falls back to the simple mode if layering isn't available
+- feat: details card restyled like the app's glass cards (header with status dot + subject, big time, status, rounded progress bar, shadowed pill buttons with hover lift) and the right buttons per state: ▶ Start focus · ▶ Resume / ⏸ Pause · ⏭ Skip break · ☕ Start break · +5 · +10
+- fix: clicking 🫧 while the clock is already running brings it to the front and opens its card (single-instance signal), instead of doing nothing
+- feat: new bubble commands `skip` (skip the break) and `ext10`
+
 ## v2.9.0 — 2026-12-05
 - style: 🫧 desktop bubble is now a floating alarm-clock icon (tools/clock.png): it bobs gently up and down, brightens + lifts on hover, and shows a small status dot (purple focus · green break · orange last 5 min · grey paused). Tap → a small rounded details card (subject, time, session, progress bar, ▶ ⏸ +5); tap again or ✕ to close. Drag + right-click menu unchanged
 

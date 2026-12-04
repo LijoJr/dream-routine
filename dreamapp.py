@@ -181,7 +181,7 @@ SESSIONS = {}
 # 🫧 desktop bubble widget (tools/timer_widget.pyw): the browser pushes its timer state here every second,
 # the widget reads it with a per-run token (config/widget.token) and can queue simple commands.
 WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
-WIDGET_CMDS = {"pause", "resume", "ext5", "go", "start"}
+WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip"}
 FAILS = []
 LOCK = threading.Lock()
 
@@ -1564,6 +1564,8 @@ function timerAction(a){const sw=T.mode==='stopwatch';
   else if(a==='pause'){if(!T.running)return;if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
   else if(a==='resume'){if(T.running||T.waiting||!(timerActive()||swActive()))return;if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
   else if(a==='ext5')return extendTimer(5);
+  else if(a==='ext10')return extendTimer(10);
+  else if(a==='skip'){if(T.mode!=='timer'||!(T.phase==='break'||T.phase==='long'))return;T.session++;beginWork();}
   refreshFocusViews();updFloat(true);updPip(true);}
 let _pushBusy=false;
 async function pushTimerState(){
