@@ -2123,9 +2123,26 @@ boot();
 </script></body></html>"""
 
 
+def stop_widget():
+    """Stop any running desktop bubble (old or invisible ones too) so a fresh copy can start."""
+    import subprocess
+    if os.name != "nt":
+        return
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+          "Where-Object { $_.CommandLine -like '*timer_widget.pyw*' } | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       capture_output=True, timeout=15, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    except Exception:
+        pass
+
+
 def launch_widget():
-    """Start the desktop bubble (Windows: pythonw, no console). Single-instance is handled by the widget."""
+    """(Re)start the desktop bubble (Windows: pythonw, no console): stops any old copy first."""
     import subprocess, sys
+    stop_widget()
+    time.sleep(0.4)
     script = os.path.join(APP_DIR, "tools", "timer_widget.pyw")
     if not os.path.exists(script):
         return False
