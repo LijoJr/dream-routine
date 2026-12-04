@@ -1048,6 +1048,10 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 [data-theme=light] .mapscroll{background:rgba(0,0,0,.02)}
 #tfloat{position:fixed;right:22px;bottom:22px;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
 #tfloat[hidden]{display:none!important}
+#tfloat.mini{padding:0;border-radius:50%;width:74px;height:74px;justify-content:center;border-width:2px}
+.tf-bubble{width:100%;height:100%;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;line-height:1.05}
+.tf-bemo{font-size:16px}.tf-bt{font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}
+#tfloat.mini.run{animation:breathe 3s ease-in-out infinite}@keyframes breathe{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--acc) 22%,transparent),0 12px 32px rgba(0,0,0,.35)}}
 #tfloat{cursor:grab;touch-action:none;user-select:none}#tfloat.dragging{cursor:grabbing;opacity:.9;box-shadow:0 18px 44px rgba(0,0,0,.5)}
 #tfloat .tf-main{display:flex;align-items:center;gap:10px;cursor:pointer}.tf-emo{font-size:22px}
 #tfloat .tf-time{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
@@ -1534,7 +1538,7 @@ async function popOut(){
       .pill{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;width:100%;height:100%;border:2px solid rgba(10,132,255,.55);border-radius:14px;background:linear-gradient(135deg,rgba(94,92,230,.28),rgba(28,27,51,.95) 60%)}
       body.brk .pill{border-color:rgba(48,209,88,.7);background:linear-gradient(135deg,rgba(48,209,88,.22),rgba(20,30,26,.95) 60%)}
       body.last5 .pill{border-color:#ff9f0a;background:linear-gradient(135deg,rgba(255,159,10,.3),rgba(40,26,10,.95) 60%)}
-      .e{font-size:22px}.m{flex:1;min-width:0}.t{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+      .e{font-size:22px}.pill.mini{gap:8px;padding:8px 10px;justify-content:center}.pill.mini .t{font-size:22px}.m{flex:1;min-width:0}.t{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
       .l{font-size:11.5px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .b{display:flex;gap:6px}button{border:0;border-radius:10px;padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;background:#0a84ff;color:#fff;white-space:nowrap}
       button.g{background:rgba(255,255,255,.16)}button.hot{background:#ff9f0a;color:#1d1d1f}`;
@@ -1549,15 +1553,17 @@ function updPip(force){
   const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const last5=work&&!T.waiting&&T.running&&remaining()<=300,brk=T.phase==='break'||T.phase==='long';
   d.body.classList.toggle('brk',brk);d.body.classList.toggle('last5',last5);
-  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label,T.session].join('|');
+  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label,T.session,!!STATE.pipMini].join('|');
   if(key!==_pipKey||force){_pipKey=key;
     const lbl=!act?'Ready to focus':sw?'Stopwatch':work?`Session ${T.session}/${C().sessions}`:'Break';
     let btns='';
     if(!act)btns='<button data-p="start" title="Start">▶</button>';
     else if(T.waiting)btns=`<button data-p="go">${work?'▶ Start':'☕ Break'}</button>`;
     else btns=(T.running?'<button class="g" data-p="pause" title="Pause">⏸</button>':'<button data-p="resume" title="Resume">▶</button>')+(work?`<button class="${last5?'hot':'g'}" data-p="ext5" title="Add 5 min">+5</button>`:'');
-    d.body.innerHTML=`<div class="pill"><span class="e">${brk?'☕':'⏱️'}</span><div class="m"><div class="t" id="pt"></div><div class="l">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div><div class="b">${btns}</div></div>`;
+    if(STATE.pipMini){d.body.innerHTML=`<div class="pill mini"><span class="e">${brk?'☕':T.running?'⏱️':'⏸'}</span><div class="t" id="pt"></div><button class="g" data-p="grow" title="Show controls">⤢</button></div>`;}
+    else d.body.innerHTML=`<div class="pill"><span class="e">${brk?'☕':'⏱️'}</span><div class="m"><div class="t" id="pt"></div><div class="l">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div><div class="b">${btns}<button class="g" data-p="shrink" title="Shrink to just the time">➖</button></div></div>`;
     d.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const a=b.dataset.p;
+      if(a==='shrink'||a==='grow'){STATE.pipMini=a==='shrink';try{pip.resizeTo(STATE.pipMini?170:360,STATE.pipMini?84:84);}catch(e){}return updPip(true);}
       if(a==='start'){T.mode='timer';T.session=1;beginWork();}
       else if(a==='go')startWaiting();
       else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
@@ -1585,7 +1591,8 @@ function updFloat(force){
   f.hidden=false;
   const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const last5=work&&!T.waiting&&remaining()<=300;
-  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label].join('|');
+  let fmin=false;try{fmin=localStorage.getItem('dr_fmin')==='1';}catch(e){}
+  const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label,fmin].join('|');f.classList.toggle('mini',fmin);
   f.classList.toggle('brk',T.phase==='break'||T.phase==='long');f.classList.toggle('run',!!T.running);f.classList.toggle('last5',last5);
   if(key===_floatKey&&!force)return;_floatKey=key;
   const lbl=!act?'Ready to focus':sw?'Stopwatch':T.phase==='work'?`Session ${T.session}/${C().sessions}`:'Break';
@@ -1593,11 +1600,14 @@ function updFloat(force){
   if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
   else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
-  btns+=`<button data-f="pop" class="ghost" title="Pop out: always-on-top timer over other apps">🪟</button>`;
+  btns+=`<button data-f="pop" class="ghost" title="Pop out: always-on-top timer over other apps">🪟</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button>`;
+  if(fmin){f.innerHTML=`<div class="tf-bubble" data-f="expand" title="Tap to open the timer · drag to move"><span class="tf-bemo">${T.phase==='break'||T.phase==='long'?'☕':T.running?'⏱️':'⏸'}</span><span class="tf-bt" data-tt>${displayTime()}</span></div>`;
+    f.querySelector('[data-f="expand"]').onclick=()=>{if(f._justDragged)return;try{localStorage.setItem('dr_fmin','0');}catch(e){}updFloat(true);};return;}
   f.innerHTML=`<div class="tf-main" data-f="open" title="Open the Focus page"><span class="tf-emo">${T.phase==='break'||T.phase==='long'?'☕':'⏱️'}</span><div><div class="tf-time" data-tt>${displayTime()}</div><div class="tf-lbl">${esc(lbl)}${T.label?' · '+esc(T.label):''}${T.waiting?' · waiting':!T.running&&act?' · paused':''}</div></div></div><div class="tf-btns">${btns}</div>`;
   f.querySelectorAll('[data-f]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.f;
     if(a==='open'){if(f._justDragged)return;return go('focus');}
     if(a==='pop')return popOut();
+    if(a==='min'){try{localStorage.setItem('dr_fmin','1');}catch(e){}return updFloat(true);}
     if(a==='start'){T.mode='timer';T.session=1;beginWork();}
     else if(a==='go')startWaiting();
     else if(a==='pause'){if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}

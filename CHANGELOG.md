@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v2.7.0 — 2026-12-05
+- feat: ➖ shrink the floating timer to a round chat-style bubble (icon + time; gently pulses while running); tap the bubble to open it again; still draggable; remembered across restarts
+- feat: ➖ / ⤢ in the pop-out window shrinks it to just the time and back
+
 ## v2.6.1 — 2026-12-05
 - style: pop-out timer is now a compact pill (360×84) that looks like the in-app floater: icon · time + label · ▶ ⏸ +5 buttons; asks the browser to use this size instead of the last remembered one
 
