@@ -2714,7 +2714,7 @@ if __name__ == "__main__":
     import sys
     seed_starter()
     take_handoff()
-    if os.name == "nt" and "--wait" not in sys.argv:
+    if os.name == "nt" and "--wait" not in sys.argv and PORT == 8788:  # test copies (other ports) never touch the real app
         stop_other_servers()  # a normal start always replaces old copies (they would answer with an old token)
     if os.name == "nt":
         try:
@@ -2733,6 +2733,8 @@ if __name__ == "__main__":
             break
         except OSError:
             if attempt >= (59 if "--wait" in sys.argv else 0):
+                if PORT != 8788:
+                    raise
                 print("Another copy of Dream Routine is holding port 8788 — stopping it and trying again…")
                 stop_other_servers()
                 time.sleep(1.5)

@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-06 15:10 · Linux · Python 3.10.12 · full
+Run: 2026-12-06 15:11 · Linux · Python 3.10.12 · quick
 
-**138/138 passed**
+**137/138 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 28.2 ms each |
-| timer push round-trip (app → server) | 1.9 ms avg |
-| bubble button render (cached after first) | 172 ms |
-| load /api/sync | 448 req/s · p50 32.3 ms · p95 110.8 · p99 277.4 · errors 0 |
-| load heavy pages | 173 req/s · p50 39.3 ms · p95 141.7 · errors 0 |
-| page load | 150 KB in 1.9 ms |
-| stress burst (150 parallel) | 6000 req · 293 req/s · p99 1574 ms · max 2686 ms · errors 0 |
-| soak 45s (app+bubble traffic ×8) | 18387 requests · errors 0 · memory 31→31 MB |
+| ES256 verify (pure Python) | 26.9 ms each |
+| timer push round-trip (app → server) | 1.2 ms avg |
+| bubble button render (cached after first) | 228 ms |
+| load /api/sync | 345 req/s · p50 41.9 ms · p95 176.0 · p99 233.5 · errors 0 |
+| load heavy pages | 146 req/s · p50 50.0 ms · p95 163.2 · errors 0 |
+| page load | 150 KB in 4.4 ms |
+| stress burst (150 parallel) | 1000 req · 236 req/s · p99 2012 ms · max 3368 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3207 requests · errors 0 · memory 34→34 MB |
 
 ## 1 · Unit
 
@@ -145,7 +145,7 @@ Run: 2026-12-06 15:10 · Linux · Python 3.10.12 · full
 
 ## 6 · Load / performance
 
-- ✅ /api/sync under 20 parallel clients: p95 < 150 ms, no errors
+- ❌ /api/sync under 20 parallel clients: p95 < 150 ms, no errors — `{'n': 400, 'rps': 344.6125120526491, 'p50': 41.891634999956295, 'p95': 176.04904699965118, 'p99': 233.48761599936552, 'max': 237.88822300048196, 'err': 0}`
 - ✅ dashboard/agenda/cards/quizzes: p95 < 500 ms, no errors
 - ✅ page HTML < 600 KB and served < 300 ms
 
@@ -158,7 +158,7 @@ Run: 2026-12-06 15:10 · Linux · Python 3.10.12 · full
 
 ## 8 · Soak
 
-- ✅ soak 45s: no errors
+- ✅ soak 8s: no errors
 - ✅ soak: memory growth < 30 MB
 
 ## 9 · Frontend
