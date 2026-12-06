@@ -1,0 +1,76 @@
+// Browser-behaviour tests for the Focus timer (runs the real page in jsdom against a test copy of the server).
+// Usage: node tests/ui_test.js <port> <cookie>   — called by run_all.py when node + jsdom are available.
+const { JSDOM, VirtualConsole } = require("jsdom");
+const [port, cookie] = process.argv.slice(2);
+const base = `http://localhost:${port}`;
+const out = [];
+const check = (name, ok, detail = "") => out.push({ name, ok: !!ok, detail: ok ? "" : String(detail) });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const html = await (await fetch(base + "/", { headers: { Cookie: cookie } })).text();
+  const vc = new VirtualConsole();
+  const errors = [];
+  vc.on("jsdomError", e => errors.push(String(e.message || e)));
+  const dom = new JSDOM(html.replace(/<script src="https:[^"]+"><\/script>/g, "").replace(/<link [^>]*fonts[^>]*>/g, ""), {
+    url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse(w) {
+      w.fetch = (u, o = {}) => fetch(new URL(u, base), { ...o, headers: { ...(o.headers || {}), Cookie: cookie, Origin: base } });
+      w.Worker = undefined;                 // fall back to setInterval
+      w.AudioContext = undefined;            // no sound card here
+      w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+      w.scrollTo = () => {}; w.focus = () => {}; w.HTMLElement.prototype.scrollIntoView = function () {};
+    },
+  });
+  const w = dom.window, ev = s => w.eval(s);
+  for (let i = 0; i < 50 && !ev("typeof S!=='undefined'&&S"); i++) await sleep(100);
+  check("page boots and signs in with the session cookie", ev("!!S"), errors.join(" | "));
+  const popup = () => { const b = w.document.getElementById("drpop"); return b && !b.hidden ? b.textContent : ""; };
+
+  // 1. break ends → "Break over" waits; starting the session closes the popup
+  ev("Object.assign(T,{mode:'timer',phase:'break',running:true,waiting:false,endAt:Date.now()-1000,left:0,session:1});tsave();timerTick();");
+  await sleep(300);
+  check("break ends → 'Break over' popup, next session waits for a click", popup().includes("Break over") && ev("T.phase==='work'&&T.waiting"), popup());
+  ev("startWaiting();");
+  check("starting the session closes the old 'Break over' popup", !popup().includes("Break over"), popup());
+
+  // 2. the bug: another window / the bubble already started the session — this window must not fire 'Break over'
+  ev("document.getElementById('drpop').hidden=true;");
+  ev("Object.assign(T,{phase:'work',running:true,waiting:false,endAt:Date.now()+40*60000,session:2});tsave();");
+  ev("Object.assign(T,{phase:'break',running:true,waiting:false,endAt:Date.now()-1000});");  // stale in-memory copy, NOT saved
+  ev("timerTick();");
+  await sleep(300);
+  check("stale copy of a finished break → no false 'Break over' alert", !popup().includes("Break over") && ev("T.phase==='work'&&T.running"), popup() + " phase=" + ev("T.phase"));
+
+  // 3. other window changes the timer → this window follows (storage event)
+  const saved = ev("JSON.stringify(Object.assign({},T,{phase:'long',session:3}))");
+  w.dispatchEvent(new w.StorageEvent("storage", { key: "dr_timer", newValue: saved }));
+  check("timer change in another window is mirrored here", ev("T.phase==='long'&&T.session===3"));
+
+  // 4. last 5 minutes → popup with +5 action, fires once
+  ev("Object.assign(T,{mode:'timer',phase:'work',running:true,waiting:false,warned5:false,endAt:Date.now()+200000,session:1});tsave();timerTick();");
+  check("5 minutes left → '⏳ 5 minutes left' popup with a +5 button", popup().includes("5 minutes left") && popup().includes("+5"), popup());
+  ev("document.getElementById('drpop').hidden=true;timerTick();");
+  check("…and only once per session", !popup().includes("5 minutes left") && ev("T.warned5===true"));
+  ev("document.getElementById('popGo')&&0;extendTimer(5);");
+  check("+5 min re-arms the 5-minute alert", ev("T.warned5===false&&T.ext===5"));
+
+  // 5. distraction quotes rotate
+  ev("T.distractions=0;localStorage.setItem('dr_qi','0');");
+  const q = [];
+  for (let i = 0; i < 3; i++) { ev("distracted()"); q.push(w.document.querySelector("#qcard .qtext").textContent); }
+  check("💥 each hit shows a different quote", new Set(q).size === 3, q.join(" / "));
+  check("💥 hits are counted", ev("T.distractions===3"));
+  check("💥 first quote is his own line", q[0].includes("sacrifice"), q[0]);
+
+  // 6. bubble commands drive the page
+  ev("Object.assign(T,{phase:'work',running:true,waiting:false,endAt:Date.now()+600000,ext:0});tsave();timerAction('ext10');");
+  check("bubble +10 adds 10 minutes", ev("T.ext===10"));
+  ev("timerAction('distract')");
+  check("bubble 💥 counts a distraction", ev("T.distractions===4"));
+  check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
+
+  console.log(JSON.stringify(out));
+  w.close();
+  process.exit(0);
+})().catch(e => { console.log(JSON.stringify([{ name: "ui test crashed", ok: false, detail: String(e.stack || e) }])); process.exit(0); });

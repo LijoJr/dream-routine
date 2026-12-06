@@ -425,12 +425,7 @@ class Bubble:
         key = (self.state.get("key") or "on") if st == "last5" else None
         now = time.time()
         if key and key != self.alert_key:
-            self.alert_key, self.last_alert, self.shake_until = key, now, now + 1.6
-            try:
-                import winsound
-                winsound.MessageBeep(0x40)  # MB_ICONASTERISK
-            except Exception:
-                pass
+            self.alert_key, self.last_alert, self.shake_until = key, now, now + 2.0  # 2 s wiggle (the app plays the sound)
         elif key and now - self.last_alert > 60:
             self.last_alert, self.shake_until = now, now + 0.8
 
@@ -741,7 +736,7 @@ class Bubble:
             if self.is_break():
                 items.append(("⏭", "Skip break", "skip"))
             elif s.get("active") and s.get("mode") == "timer":
-                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10")]
+                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10"), ("💥", "I got distracted", "distract")]
         items += [("↗", "Open the Focus page", "open"), ("▤", "Show details", "details"),
                   ("◷", "Hide the time under the clock" if self.mode == "time" else "Show the time under the clock", "mode"),
                   ("—", "", None), ("✕", "Turn the bubble off", "hide")]

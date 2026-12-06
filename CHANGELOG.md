@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.8.0 — 2026-12-06
+- feat: ⏳ last-5-minutes alert = ~2 s chime + popup + Windows notification ("➕ +5 min" button); the bubble wiggles for 2 s (fires again after +5 / +10)
+- fix: a false "Break over" alert after the next session had already started — a second app window (or a stale in-memory timer) still thought the break was running. Timer is now synced across windows, re-checked before any alert, and starting/skipping closes old timer popups + Windows notifications
+- feat: 💥 "Hit me when distracted" shows a rotating quote card (a different one every tap, from tips.md "## 💥 When distracted" or a built-in list); Windows notification if the app is hidden; also in the bubble's right-click menu ("💥 I got distracted")
+- test: 🖥️ real-browser tests (tests/ui_test.js, jsdom) for break/session alerts, the stale-break bug, cross-window sync, the 5-min alert, quotes and bubble commands — 156 checks total
+
 ## v3.7.0 — 2026-12-06 (tested release)
 - test: 🧪 `tests/run_all.py` (+ `tests/Run tests.bat`) — 138 checks on a temporary copy: unit, API, security, concurrency, bubble logic, load, stress, 45 s soak, frontend, brute force, restart. Report in `tests/TEST-REPORT.md`
 - fix (security): `/api/file` could be tricked into serving locked files with paths like `Dream App/./config/auth.json` or `notes/../…` — now resolved to the real path first and blocked (config/, tasks/private.md, solutions)

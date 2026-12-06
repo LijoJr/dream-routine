@@ -566,6 +566,20 @@ def frontend(S):
     for fn in ["restartApp", "fingerprintLogin", "fingerprintSetup", "launchBubble", "toggleBubble", "timerAction", "pushTimerState"]:
         check(S, f"function {fn}() exists", re.search(r"function\s+" + fn + r"\s*\(", js) is not None)
     check(S, "no localStorage of secrets (passwords/tokens)", not re.search(r"localStorage\.setItem\([^)]*(pass|token)", js, re.I))
+    for fn in ["alarm5", "distracted", "clearPhaseAlerts", "nextQuote"]:
+        check(S, f"function {fn}() exists", re.search(r"function\s+" + fn + r"\s*\(", js) is not None)
+    # real browser behaviour (jsdom) — needs `npm i jsdom` next to the tests or globally
+    if node:
+        env = dict(os.environ, NODE_PATH=os.pathsep.join(filter(None, [os.environ.get("NODE_PATH"), os.path.join(HERE, "node_modules"), "/tmp/node_modules"])))
+        r = subprocess.run([node, os.path.join(HERE, "ui_test.js"), str(PORT), ADMIN.cookie], capture_output=True, text=True, env=env, timeout=120)
+        if "Cannot find module 'jsdom'" in r.stdout + r.stderr:
+            check(S, "browser tests skipped (run `npm i jsdom` in tests/ to enable)", True)
+        else:
+            try:
+                for t in json.loads(r.stdout.strip().splitlines()[-1]):
+                    check(S, "🖥️ " + t["name"], t["ok"], t.get("detail", ""))
+            except Exception:
+                check(S, "browser tests ran", False, (r.stdout + r.stderr)[-500:])
 
 
 # ================================================================ main

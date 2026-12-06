@@ -209,7 +209,7 @@ SESSIONS = {}
 # 🫧 desktop bubble widget (tools/timer_widget.pyw): the browser pushes its timer state here every second,
 # the widget reads it with a per-run token (config/widget.token) and can queue simple commands.
 WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
-WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage"}
+WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage", "distract"}
 FAILS = []
 LOCK = threading.Lock()
 FILE_LOCK = threading.RLock()
@@ -1337,6 +1337,9 @@ button.icon,.seg button{background:transparent;box-shadow:none}
 .nav.on{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 92%,#fff),var(--acc));box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .clickable:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 var(--hl),0 14px 32px rgba(0,0,0,.26)}
 .sq{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(0,0,0,.25)}
+#qcard{position:fixed;left:50%;bottom:34px;transform:translate(-50%,30px);opacity:0;pointer-events:none;z-index:9997;max-width:520px;padding:16px 22px;border-radius:18px;
+  background:linear-gradient(135deg,rgba(94,92,230,.96),rgba(191,90,242,.94));color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.35);text-align:center;transition:opacity .3s,transform .35s cubic-bezier(.2,.9,.3,1.3)}
+#qcard.show{opacity:1;transform:translate(-50%,0)}#qcard .qicon{font-size:26px}#qcard .qtext{font-size:16px;font-weight:600;line-height:1.4;margin:4px 0 6px}#qcard .qmeta{font-size:12px;opacity:.85}
 .updbar{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:9998;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:16px;font-weight:600;font-size:13px}
 .restartov{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.35);backdrop-filter:blur(6px)}
 .restartov .card{text-align:center;padding:26px 34px}.restartov .spin{font-size:34px;animation:rspin 1s linear infinite;margin-bottom:8px}
@@ -1537,13 +1540,16 @@ function confetti(){const cols=[getComputedStyle(document.documentElement).getPr
 function notify(msg,opts){opts=opts||{};const title=opts.title||'Dream Routine';
   toast('🔔 '+msg);showPopup(title,msg,opts);
   if(S&&S.notifications!==false&&'Notification' in window&&Notification.permission==='granted'){
-    try{const n=new Notification(title,{body:msg,requireInteraction:true,tag:'dr-'+title,renotify:true,silent:false});
-      n.onclick=()=>{try{window.focus();}catch(e){}n.close();};}catch(e){}}}
+    try{const n=new Notification(title,{body:msg,requireInteraction:opts.sticky!==false,tag:'dr-'+title,renotify:true,silent:false});
+      n.onclick=()=>{try{window.focus();}catch(e){}n.close();};if(opts.phase)(STATE.phaseNotes=STATE.phaseNotes||[]).push(n);}catch(e){}}}
+/* a timer alert is only true until the timer moves on: starting/skipping closes the old popup + Windows notifications */
+function clearPhaseAlerts(){(STATE.phaseNotes||[]).forEach(n=>{try{n.close();}catch(e){}});STATE.phaseNotes=[];
+  const box=$('#drpop');if(box&&box.dataset.kind==='phase')box.hidden=true;}
 function showPopup(title,msg,opts){
   let box=$('#drpop');if(!box){box=document.createElement('div');box.id='drpop';document.body.appendChild(box);}
   box.innerHTML=`<div class="popcard glass"><div class="popicon">${opts.icon||'🔔'}</div><div class="poptitle">${esc(title)}</div><div class="popmsg">${esc(msg)}</div>
     <div class="popbtns">${opts.action?`<button id="popGo">${esc(opts.action.label)}</button>`:''}<button class="ghost" id="popOk">${opts.action?'Later':'OK'}</button></div></div>`;
-  box.hidden=false;const close=()=>{box.hidden=true;};
+  box.dataset.kind=opts.phase?'phase':'';box.hidden=false;const close=()=>{box.hidden=true;};
   $('#popOk').onclick=close;if(opts.action)$('#popGo').onclick=()=>{close();opts.action.fn();};
   try{window.focus();}catch(e){}}
 function askNotifyPermission(){if('Notification' in window&&Notification.permission==='default'){try{Notification.requestPermission();}catch(e){}}}
@@ -1886,6 +1892,9 @@ const fmtMin=m=>{m=Math.round(m);return m>=60?Math.floor(m/60)+'h'+(m%60?' '+(m%
 let T={phase:'idle',running:false,endAt:0,left:0,session:1,distractions:0,startClock:'',startDate:'',label:'',note:'',mode:'timer',swStart:0,swAcc:0};
 try{Object.assign(T,JSON.parse(localStorage.getItem('dr_timer')||'{}'));}catch(e){}
 function tsave(){try{localStorage.setItem('dr_timer',JSON.stringify(T));}catch(e){}}
+/* two app windows open? keep them on the same timer (the other window's old copy used to fire stale alerts) */
+window.addEventListener('storage',e=>{if(e.key!=='dr_timer'||!e.newValue)return;try{const was=T.phase+T.running+T.waiting;Object.assign(T,JSON.parse(e.newValue));
+  if(was!==T.phase+T.running+T.waiting)clearPhaseAlerts();refreshFocusViews();updFloat(true);}catch(err){}});
 const C=()=>S.timer;
 const remaining=()=>T.running?Math.max(0,(T.endAt-Date.now())/1000):T.left;
 const swElapsed=()=>T.swAcc+(T.running&&T.mode==='stopwatch'?(Date.now()-T.swStart)/1000:0);
@@ -1898,28 +1907,48 @@ const displayTime=()=>T.mode==='stopwatch'?mmss(swElapsed()):mmss(T.phase==='idl
 const todayTarget=()=>{const d=new Date().getDay();return d===6?S.targets.sat:d===0?S.targets.sun:S.targets.weekday;};
 let _saveT=null,_phaseBusy=false;
 function beep(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();[0,.28,.56].forEach(t=>{const o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=880;o.connect(g);g.connect(a.destination);const s=a.currentTime+t;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.25,s+.02);g.gain.exponentialRampToValueAtTime(.0001,s+.22);o.start(s);o.stop(s+.24);});}catch(e){}}
+/* ⏳ last-5-minutes alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
+function alarm5(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
+  for(let i=0;i<6;i++){const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=i%2?1046:784;o.connect(g);g.connect(a.destination);
+    const s=a.currentTime+i*0.33;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.3,s+.03);g.gain.exponentialRampToValueAtTime(.0001,s+.3);o.start(s);o.stop(s+.32);}}catch(e){}}
+/* 💥 "Hit me when distracted": a different quote every time (from tips.md "When distracted", else the built-in list) */
+const DISTRACT_QUOTES=["If you don't sacrifice for what you want, what you want becomes the sacrifice.",
+  "Discipline is choosing what you want most over what you want right now.","The phone will still be there after this session. The exam date won't move.",
+  "You noticed the distraction — that's one rep. Now the next line.","Every distraction you resist is a vote for the person you're becoming.",
+  "Effort now, pride later — or comfort now, regret later. Pick one.","You don't have to feel like it. Just do the next 5 minutes.",
+  "The best time to refocus was 5 seconds ago. The next best time is now.","Small, boring, daily — that's how big things get built.",
+  "Future you is watching this exact minute.","One more focused minute beats one more scroll.","Dreams don't work unless you do."];
+function nextQuote(){const sec=(STATE.tips||[]).find(x=>/distract/i.test(x.name));const list=sec&&sec.tips.length?sec.tips:DISTRACT_QUOTES;
+  let i=0;try{i=(+localStorage.getItem('dr_qi')||0)%list.length;localStorage.setItem('dr_qi',String(i+1));}catch(e){}return list[i];}
+function distracted(){T.distractions=(T.distractions||0)+1;tsave();const d=$('#dcount');if(d)d.textContent=T.distractions;const q=nextQuote();
+  let c=$('#qcard');if(!c){c=document.createElement('div');c.id='qcard';document.body.appendChild(c);}
+  c.innerHTML=`<div class="qicon">💥</div><div class="qtext">${mdi(q)}</div><div class="qmeta">Distraction #${T.distractions} this session · back to it 💪</div>`;
+  c.classList.remove('show');void c.offsetWidth;c.classList.add('show');clearTimeout(STATE.qT);STATE.qT=setTimeout(()=>c.classList.remove('show'),6000);
+  if(document.hidden&&'Notification' in window&&Notification.permission==='granted'){try{new Notification('💥 Back to it',{body:q,tag:'dr-quote'});}catch(e){}}}
 async function recordSession(minutes,mode){
   minutes=Math.round(minutes);if(minutes<1)return;
   try{await api('/api/sessions',{action:'add',date:T.startDate||ld(new Date()),start:T.startClock||hhmm(new Date()),minutes,label:T.label||'',distractions:T.distractions||0,note:T.note||'',mode});}
   catch(e){toast('Could not save session: '+e.message,'err');}
 }
 /* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
-function beginWork(hold){const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned5=false;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginWork(hold){if(!hold)clearPhaseAlerts();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned5=false;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
 function beginBreak(long,hold){const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
-function startWaiting(){if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+function startWaiting(){clearPhaseAlerts();if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
 const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='long'?'▶ Start long break':'▶ Start break';
 function resetTimer(keepMode){const mode=T.mode;Object.assign(T,{phase:'idle',running:false,waiting:false,endAt:0,left:0,session:1,distractions:0,swStart:0,swAcc:0,startClock:'',startDate:''});if(keepMode)T.mode=mode;tsave();document.title='Dream Routine';}
 async function phaseDone(){
   if(_phaseBusy)return;_phaseBusy=true;
-  try{const c=C();
+  try{try{Object.assign(T,JSON.parse(localStorage.getItem('dr_timer')||'{}'));}catch(e){}
+    if(!(timerActive()&&T.running&&!T.waiting&&Date.now()>=T.endAt))return;  /* already moved on (other window / bubble) */
+    clearPhaseAlerts();const c=C();
     if(T.phase==='work'){
       await recordSession(c.work+(T.ext||0),'timer');T.ext=0;beep();
       const go=()=>{startWaiting();refreshFocusViews();};
       if(T.session>=c.sessions){notify(`All ${c.sessions} sessions done — ${fmtMin(c.work*c.sessions)} focused 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);}
       else{const long=T.session%c.long_every===0;beginBreak(long,true);
-        notify((long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`)+tipSuffix(/habit|money/i),{title:'Session over',icon:'✅',action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
+        notify((long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`)+tipSuffix(/habit|money/i),{title:'Session over',icon:'✅',phase:true,action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
     }else{beep();T.session++;beginWork(true);
-      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`+tipSuffix(/study/i),{title:'Break over',icon:'⏰',action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
+      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`+tipSuffix(/study/i),{title:'Break over',icon:'⏰',phase:true,action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
   }finally{_phaseBusy=false;}
   refreshFocusViews();
 }
@@ -1930,7 +1959,9 @@ function timerTick(){
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
-  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();try{if('Notification' in window&&Notification.permission==='granted')new Notification('⏳ 5 minutes left',{body:(T.label?T.label+' · ':'')+'wrap up, or add ⏩ +5 / +10 from the clock',tag:'dr-5min'});}catch(e){}toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
+  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();alarm5();
+    notify(`${T.label?T.label+' · ':''}Wrap up this session, or add a few more minutes.`,{title:'⏳ 5 minutes left',icon:'⏳',phase:true,sticky:false,action:{label:'➕ +5 min',fn:()=>extendTimer(5)}});
+    refreshFocusViews();updFloat(true);}
   updFloat();updPip();pushTimerState();
 }
 /* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
@@ -1941,9 +1972,11 @@ function timerAction(a){const sw=T.mode==='stopwatch';
   else if(a==='resume'){if(T.running||T.waiting||!(timerActive()||swActive()))return;if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
   else if(a==='ext5')return extendTimer(5);
   else if(a==='ext10')return extendTimer(10);
+  else if(a==='distract')return distracted();
   else if(a==='bubbleoff'){try{localStorage.setItem('dr_bubble','0');}catch(e){}STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
   else if(a==='focuspage'){try{window.focus();}catch(e){}if(STATE.view!=='focus')go('focus');return;}
   else if(a==='skip'){if(T.mode!=='timer'||!(T.phase==='break'||T.phase==='long'))return;T.session++;beginWork();}
+  if(['start','go','skip','resume'].includes(a))clearPhaseAlerts();
   refreshFocusViews();updFloat(true);updPip(true);}
 let _pushBusy=false;
 async function pushTimerState(){
@@ -2138,7 +2171,7 @@ async function vFocus(m){
   on('sResume',()=>{T.swStart=Date.now();T.running=true;tsave();vFocus(m);});
   on('sStop',async()=>{const mins=swElapsed()/60;T.swAcc=mins*60;T.running=false;if(mins>=1){await recordSession(mins,'stopwatch');toast(`✓ Saved ${Math.round(mins)} min`);}else toast('Under a minute — not saved');resetTimer(true);vFocus(m);});
   on('sDiscard',()=>{if(confirm('Discard this stopwatch session?')){resetTimer(true);vFocus(m);}});
-  on('hit',()=>{T.distractions++;tsave();const d=$('#dcount');if(d)d.textContent=T.distractions;toast('Noted — back to it 💪');});
+  on('hit',distracted);
 }
 
 /* ---------- statistics (History · Work statistics · Focus analysis) ---------- */

@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-06 15:12 · Linux · Python 3.10.12 · quick
+Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
 
-**138/138 passed**
+**156/156 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 23.2 ms each |
-| timer push round-trip (app → server) | 1.8 ms avg |
-| bubble button render (cached after first) | 188 ms |
-| load /api/sync | 541 req/s · p50 23.2 ms · p95 153.4 · p99 171.5 · errors 0 |
-| load heavy pages | 191 req/s · p50 35.5 ms · p95 125.4 · errors 0 |
-| page load | 150 KB in 1.9 ms |
-| stress burst (150 parallel) | 1000 req · 292 req/s · p99 1671 ms · max 2544 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3219 requests · errors 0 · memory 31→31 MB |
+| ES256 verify (pure Python) | 44.5 ms each |
+| timer push round-trip (app → server) | 1.3 ms avg |
+| bubble button render (cached after first) | 111 ms |
+| load /api/sync | 790 req/s · p50 22.2 ms · p95 40.2 · p99 75.5 · errors 0 |
+| load heavy pages | 226 req/s · p50 29.7 ms · p95 105.6 · errors 0 |
+| page load | 154 KB in 1.9 ms |
+| stress burst (150 parallel) | 1000 req · 344 req/s · p99 1631 ms · max 2120 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3192 requests · errors 0 · memory 34→34 MB |
 
 ## 1 · Unit
 
@@ -173,6 +173,24 @@ Run: 2026-12-06 15:12 · Linux · Python 3.10.12 · quick
 - ✅ function timerAction() exists
 - ✅ function pushTimerState() exists
 - ✅ no localStorage of secrets (passwords/tokens)
+- ✅ function alarm5() exists
+- ✅ function distracted() exists
+- ✅ function clearPhaseAlerts() exists
+- ✅ function nextQuote() exists
+- ✅ 🖥️ page boots and signs in with the session cookie
+- ✅ 🖥️ break ends → 'Break over' popup, next session waits for a click
+- ✅ 🖥️ starting the session closes the old 'Break over' popup
+- ✅ 🖥️ stale copy of a finished break → no false 'Break over' alert
+- ✅ 🖥️ timer change in another window is mirrored here
+- ✅ 🖥️ 5 minutes left → '⏳ 5 minutes left' popup with a +5 button
+- ✅ 🖥️ …and only once per session
+- ✅ 🖥️ +5 min re-arms the 5-minute alert
+- ✅ 🖥️ 💥 each hit shows a different quote
+- ✅ 🖥️ 💥 hits are counted
+- ✅ 🖥️ 💥 first quote is his own line
+- ✅ 🖥️ bubble +10 adds 10 minutes
+- ✅ 🖥️ bubble 💥 counts a distraction
+- ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · Brute force
 

@@ -17,3 +17,8 @@ Format: a `## Section` heading, then one tip per `- ` line. Replace these with y
 ## 💰 Money
 - 🥇 Pay yourself first on salary day.
 - 🛟 Build an emergency fund before investing.
+
+## 💥 When distracted
+- If you don't sacrifice for what you want, what you want becomes the sacrifice.
+- You noticed the distraction — that's one rep. Now the next line.
+- You don't have to feel like it. Just do the next 5 minutes.
