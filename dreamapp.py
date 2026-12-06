@@ -911,7 +911,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if p == "/api/settings":
                 return self._json(load_settings())
             if p == "/api/sync":
-                return self._json({"fp": fingerprint(), "server_time": datetime.datetime.now().isoformat(timespec="seconds")})
+                return self._json({"fp": fingerprint(), "server_time": datetime.datetime.now().isoformat(timespec="seconds"),
+                                   "update": code_changed(), "version": APP_VERSION})
             if p == "/api/schedule":
                 return self._json({"blocks": routine_blocks()})
             if p == "/api/sessions":
@@ -1037,6 +1038,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     WIDGET["state"] = b.get("state", {}) if isinstance(b.get("state"), dict) else {}
                     cmds, WIDGET["cmds"] = WIDGET["cmds"], []
                 return self._json({"cmds": cmds})
+            if p == "/api/restart":
+                threading.Thread(target=restart_server, daemon=True).start()
+                return self._json({"ok": True})
             if p == "/api/widget/launch":
                 return self._json({"ok": launch_widget()})
             if p == "/api/widget/stop":
@@ -1277,6 +1281,10 @@ button.icon,.seg button{background:transparent;box-shadow:none}
 .nav.on{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 92%,#fff),var(--acc));box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .clickable:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 var(--hl),0 14px 32px rgba(0,0,0,.26)}
 .sq{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(0,0,0,.25)}
+.updbar{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:9998;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:16px;font-weight:600;font-size:13px}
+.restartov{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.35);backdrop-filter:blur(6px)}
+.restartov .card{text-align:center;padding:26px 34px}.restartov .spin{font-size:34px;animation:rspin 1s linear infinite;margin-bottom:8px}
+@keyframes rspin{to{transform:rotate(360deg)}}
 .fpbtn{margin:14px auto 0;display:flex;align-items:center;gap:8px;padding:10px 20px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.14);color:#fff;font-weight:600;font-size:14px;backdrop-filter:blur(14px);cursor:pointer;transition:transform .15s,background .15s}
 .fpbtn:hover{transform:translateY(-2px);background:rgba(255,255,255,.24)}.fpic{font-size:18px}
 #auth{background:transparent;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9vh 0 7vh;color:#fff}
@@ -1422,7 +1430,7 @@ body::before{content:"";position:fixed;inset:-25%;background:var(--wall);z-index
   <div class="sidefoot">
    <div class="seg" id="themeseg"><button data-t="light">Light</button><button data-t="dark">Dark</button><button data-t="system">Auto</button></div>
    <div id="sync"><span class="dot ok"></span>Synced <span id="synclbl"></span></div>
-   <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
+   <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="restartbtn" title="Restart the app — loads the latest version (stays signed in)" style="padding:5px 9px;font-size:12px">🔄</button><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
   </div></aside>
  <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><div id="clock">--:--</div></header><main id="main"></main></div>
 </div>
@@ -1497,6 +1505,18 @@ function applyTheme(s){s=s||S;const th=s.theme==='system'?(matchMedia('(prefers-
 try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
 
+/* ---------- 🔄 restart / update ---------- */
+function updateBanner(){if($('#updbar'))return;const d=document.createElement('div');d.id='updbar';d.className='updbar glass';
+  d.innerHTML='<span>🆕 A new version of the app is ready</span><button id="updgo">🔄 Restart now</button><button class="ghost" id="updx">Later</button>';
+  document.body.appendChild(d);$('#updgo').onclick=()=>restartApp();$('#updx').onclick=()=>d.remove();}
+async function restartApp(){
+  const o=document.createElement('div');o.className='restartov';o.innerHTML='<div class="glass card"><div class="spin">🔄</div><b>Restarting Dream Routine…</b><div class="lbl small">Loading the latest version — you stay signed in</div></div>';document.body.appendChild(o);
+  try{tsave();}catch(e){}
+  try{await api('/api/restart',{});}catch(e){o.remove();return toast('Restart failed: '+e.message,'err');}
+  await new Promise(r=>setTimeout(r,1500));
+  for(let i=0;i<60;i++){try{const r=await fetch('/api/sync',{cache:'no-store'});if(r.ok||r.status===401){const j=r.ok?await r.json():{};if(!j.update){location.reload();return;}}}catch(e){}await new Promise(r=>setTimeout(r,500));}
+  o.remove();toast('The app did not come back — run "Start Dream App" once','err');}
+
 /* ---------- auth ---------- */
 const b64uBuf=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;};
 const bufB64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/[+]/g,'-').replace(/[/]/g,'_').replace(/=+$/,'');
@@ -1504,6 +1524,7 @@ const fpReady=()=>!!(window.PublicKeyCredential&&location.hostname==='localhost'
 async function fingerprintLogin(){
   const err=$('#aerr');if(err)err.textContent='';
   if(!fpReady())return void(err&&(err.textContent='Open the app at http://localhost:8788 to use the fingerprint.'));
+  if(!window._fpSet)return void(err&&(err.textContent='👆 Not set up yet — sign in with your password once, then Settings → 👆 Fingerprint sign-in.'));
   try{const or=await fetch('/api/webauthn/login/options',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!or.ok){if(err)err.textContent=await or.text();return;}
     const o=await or.json();o.challenge=b64uBuf(o.challenge);o.allowCredentials=o.allowCredentials.map(c=>({...c,id:b64uBuf(c.id)}));
@@ -1522,7 +1543,7 @@ async function fingerprintSetup(pw){
   catch(e){throw new Error(e.name==='NotAllowedError'?'Cancelled, or Windows Hello is not set up (Windows Settings → Accounts → Sign-in options → Fingerprint)':e.name==='InvalidStateError'?'This PC is already set up':e.message);}
   await api('/api/webauthn/register',{clientDataJSON:bufB64u(c.response.clientDataJSON),attestationObject:bufB64u(c.response.attestationObject),label:'Windows Hello · this PC'});
 }
-function showAuth(mode,fp){
+function showAuth(mode,fp){window._fpSet=!!fp;
   STATE.loops.forEach(clearInterval);STATE.loops=[];if(STATE.wk){STATE.wk.terminate();STATE.wk=null;}
   $('#app').hidden=true;const a=$('#auth');a.hidden=false;const setup=mode==='setup';
   let nm='';try{nm=localStorage.getItem('dr_name')||'';}catch(e){}
@@ -1540,7 +1561,7 @@ function showAuth(mode,fp){
     ${setup?'<input id="ap2" class="pillin" type="password" placeholder="Confirm password" autocomplete="new-password" required><button type="submit" id="abtn" class="pillbtn">Create account</button>':''}
     ${setup?'':'<div class="enterhint">Press <kbd>Enter ↵</kbd> or tap the arrow to sign in</div>'}
     <div id="aerr" class="err"></div></form>
-   ${!setup&&fp?'<button type="button" id="afp" class="fpbtn"><span class="fpic">👆</span> Sign in with fingerprint</button>':''}
+   ${!setup?'<button type="button" id="afp" class="fpbtn"><span class="fpic">👆</span> Sign in with fingerprint</button>':''}
    ${setup?'':'<div class="lockhint small">Forgot it? Delete <code>Dream App/config/auth.json</code> and reopen the app.</div>'}</div>`;
   $('#af').onsubmit=async e=>{e.preventDefault();if(window._authBusy)return;const u=$('#au').value.trim(),p=$('#ap').value;
     if(setup){if(p.length<8)return void($('#aerr').textContent='Use at least 8 characters.');if(p!==$('#ap2').value)return void($('#aerr').textContent='Passwords do not match.');}
@@ -1577,6 +1598,7 @@ async function boot(){
   setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
+  $('#restartbtn').onclick=()=>restartApp();
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
   if(S.notifications&&'Notification' in window&&Notification.permission==='default')toast('Tip: Settings → enable desktop notifications for schedule alerts');
@@ -1594,6 +1616,7 @@ async function tick(){
       const prevRefresh=S.refresh_seconds;S=await api('/api/settings');applyTheme();STATE.blocks=(await api('/api/schedule')).blocks;
       if(S.refresh_seconds!==prevRefresh){STATE.fp=r.fp;return startLoops();}
       toast('↻ Synced latest changes');if(!STATE.editing)go(STATE.view,true);}
+    if(r.update&&!STATE.updShown){STATE.updShown=true;updateBanner();}
     STATE.fp=r.fp;$('#sync').innerHTML='<span class="dot ok"></span>Synced <span id="synclbl">just now</span>';
   }catch(e){if(e.message!=='signed out')$('#sync').innerHTML='<span class="dot bad"></span>Offline — retrying';}
   checkSchedule();bubbleStatus();
@@ -2455,6 +2478,76 @@ def stop_widget():
         pass
 
 
+# ---------------- 🔄 restart in place (load a new version without closing the window) ----------------
+SERVER = None
+CODE_MTIME = os.path.getmtime(os.path.abspath(__file__))
+HANDOFF_REL = A("config/.handoff.json")
+
+
+def _app_version():
+    try:
+        with open(os.path.join(APP_DIR, "CHANGELOG.md"), encoding="utf-8") as f:
+            vs = re.findall(r"^## v(\d+)\.(\d+)\.(\d+)", f.read(), re.M)
+            return "v" + ".".join(map(str, max(tuple(map(int, v)) for v in vs))) if vs else ""
+    except OSError:
+        return ""
+
+
+APP_VERSION = _app_version()
+
+
+def code_changed():
+    try:
+        return os.path.getmtime(os.path.abspath(__file__)) != CODE_MTIME
+    except OSError:
+        return False
+
+
+def restart_server():
+    """Hand the sign-in sessions + bubble token to a fresh copy of this server, start it, then exit."""
+    import subprocess, sys
+    time.sleep(0.4)  # let the HTTP reply go out first
+    with LOCK:
+        live = {k: v for k, v in SESSIONS.items() if v["exp"] > time.time()}
+    try:
+        write(HANDOFF_REL, json.dumps({"t": time.time(), "sessions": live, "widget": WIDGET["token"]}))
+    except Exception:
+        pass
+    args = [sys.executable, os.path.abspath(__file__), "--wait"]
+    try:
+        if os.name == "nt":
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 7  # minimised, not focused — same as the Start shortcut's "Dream Server" window
+            subprocess.Popen(args, cwd=APP_DIR, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si, close_fds=True)
+            push = os.path.join(APP_DIR, "tools", "auto_push.bat")
+            if os.path.exists(push):  # same as a normal start: snapshot + push to GitHub in the background
+                subprocess.Popen(["cmd", "/c", push], cwd=APP_DIR, creationflags=0x08000000, close_fds=True)
+        else:
+            subprocess.Popen(args, cwd=APP_DIR, close_fds=True)
+    except Exception as e:
+        print(f"restart failed: {e}")
+        return
+    if SERVER:
+        SERVER.shutdown()
+        SERVER.server_close()
+    os._exit(0)
+
+
+def take_handoff():
+    try:
+        fp = safe(HANDOFF_REL)
+        with open(fp, encoding="utf-8") as f:
+            h = json.load(f)
+        os.remove(fp)
+        if time.time() - h.get("t", 0) < 60:
+            SESSIONS.update(h.get("sessions") or {})
+            if h.get("widget"):
+                WIDGET["token"] = h["widget"]
+    except Exception:
+        pass
+
+
 def launch_widget():
     """(Re)start the desktop bubble (Windows: pythonw, no console): stops any old copy first."""
     import subprocess, sys
@@ -2496,10 +2589,26 @@ def seed_starter():
 
 
 if __name__ == "__main__":
+    import sys
     seed_starter()
+    take_handoff()
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW("Dream Server")
+        except Exception:
+            pass
     try:
         write(A("config/widget.token"), WIDGET["token"])
     except Exception:
         pass
     print(f"Dream Routine app → http://localhost:{PORT}   (close this window to stop)")
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    for attempt in range(60 if "--wait" in sys.argv else 1):  # after 🔄 Restart, wait for the old copy to free the port
+        try:
+            SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            if attempt >= (59 if "--wait" in sys.argv else 0):
+                raise
+            time.sleep(0.25)
+    SERVER.serve_forever()

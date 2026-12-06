@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.6.0 — 2026-12-06
+- feat: 🔄 restart in place — 🔄 button next to "Sign out" (bottom-left) restarts the app server and reloads the window: latest code loads, you stay signed in, the bubble keeps working, and it also snapshots + pushes to GitHub like a normal start
+- feat: 🆕 update banner — when `dreamapp.py` changes on disk (e.g. Claude ships a fix), a banner offers "🔄 Restart now"
+- fix: 👆 "Sign in with fingerprint" is always on the lock screen; before setup it explains where to set it up (Settings → 👆 Fingerprint sign-in)
+- style (his ask): bubble card buttons redesigned — soft gradient pills with a thin border and glossy top edge: ▶ Resume/Start = lavender gradient with a glow, ⏸ indigo, ⏭ violet, +5 min = warm amber tint, +10 min = coral tint, ↗ = quiet outlined circle; hover brightens and lifts. No more boxed ⏩ symbols
+
 ## v3.5.0 — 2026-12-06
 - feat: 👆 fingerprint sign-in with Windows Hello (WebAuthn): set it up in Settings → "👆 Fingerprint sign-in" (confirm with your password), then tap "👆 Sign in with fingerprint" on the lock screen. Password still works as a backup
 - security: only the credential's public key is stored (`config/webauthn.json`, git-ignored, not readable through the app); every sign-in checks a one-time challenge (2 min), the origin, the site hash, "user verified" flag, the signature (ES256 or RS256, verified in pure Python, no new installs) and the signature counter; failures count toward the 5-tries lockout

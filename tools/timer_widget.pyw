@@ -69,10 +69,33 @@ KEY = "#010203"               # transparent colour for card/menu corners
 CARD_W, CARD_H = 300, 178
 C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
-BTN = {  # (fill, hover) per action
-    "start": ("#0a84ff", "#3d9bff"), "go": ("#0a84ff", "#3d9bff"), "resume": ("#0a84ff", "#3d9bff"),
-    "pause": ("#4a4880", "#5d5aa0"), "skip": ("#8452e6", "#9b6cf5"),
-    "ext5": ("#c97a0a", "#e08e16"), "ext10": ("#d3561b", "#ea6a2b"), "open": ("#178f80", "#1fae9b")}
+# button styles: (gradient top, gradient bottom, border, text) — normal and hover
+_PRIMARY = (("#8e8cff", "#5e5ce6", "#a9a7ff", "#ffffff"), ("#a3a1ff", "#7270f2", "#d0cfff", "#ffffff"))
+BTN = {
+    "start": _PRIMARY, "go": _PRIMARY, "resume": _PRIMARY,
+    "pause": (("#3d3b78", "#2f2d60", "#57549a", "#e6e4ff"), ("#4b4892", "#3a3874", "#7a77c4", "#ffffff")),
+    "skip": (("#3a2d66", "#2c2250", "#6b55c8", "#d4c6ff"), ("#4a3a80", "#382b66", "#9a84f0", "#ffffff")),
+    "ext5": (("#3d3020", "#2e2418", "#8a6a2c", "#ffc46b"), ("#4d3c24", "#3a2d1c", "#c99535", "#ffd89a")),
+    "ext10": (("#40261f", "#311c18", "#93503d", "#ff9e80"), ("#52302a", "#3e231e", "#d06a50", "#ffc1ad")),
+    "open": (("#2c2a52", "#2c2a52", "#45427c", "#b9b6ff"), ("#3d3a72", "#3d3a72", "#7d7bff", "#ffffff")),
+}
+
+
+def _mix(a, b, t):
+    a, b = int(a[1:], 16), int(b[1:], 16)
+    return "#" + "".join(f"{round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t):02x}" for s in (16, 8, 0))
+
+
+def grad_pill(cv, x0, y0, x1, y1, top, bot, border):
+    """Rounded pill with a soft top-to-bottom gradient and a 1 px border."""
+    h = y1 - y0
+    r = h / 2
+    for i in range(int(h)):
+        dy = i + 0.5 - r
+        dx = r - math.sqrt(max(0.0, r * r - dy * dy))
+        cv.create_line(x0 + dx + 0.5, y0 + i, x1 - dx - 0.5, y0 + i, fill=_mix(top, bot, i / max(1, h - 1)))
+    cv.create_line(x0 + r, y0 + 1, x1 - r, y0 + 1, fill=_mix(top, "#ffffff", 0.25))  # glossy top edge
+    rounded(cv, x0, y0, x1, y1, int(r), fill="", outline=border, width=1)
 DOT = {"focus": "#7d7bff", "break": "#30d158", "last5": "#ff9f0a", "paused": "#9a9ab0", "none": "#7d7bff"}
 REST_ALPHA, HOVER_ALPHA = 235, 255
 MODE_FILE = os.path.join(APP_DIR, "config", "widget.mode")   # "time" (default) or "icon"
@@ -545,7 +568,7 @@ class Bubble:
         if s.get("waiting"):
             return [("▶  Start session", "go", True)]
         first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
-        return [first] + ([("⏩ +5", "ext5", False), ("⏩ +10", "ext10", False)] if timer else [])
+        return [first] + ([("+5 min", "ext5", False), ("+10 min", "ext10", False)] if timer else [])
 
     def card_motion(self, e):
         hit = None
@@ -597,8 +620,9 @@ class Bubble:
         cv.create_text(Wd - 25, 23, text="✕", fill=C["fg"] if xh else C["mut"], font=self.f_small)
         hits = [(Wd - 37, 11, Wd - 13, 35, "close")]
         oh = self.btn_hover == "open"  # ↗ open the app on the Focus page
-        cv.create_oval(Wd - 65, 11, Wd - 41, 35, fill=BTN["open"][1] if oh else BTN["open"][0], outline="")
-        cv.create_text(Wd - 53, 23, text="↗", fill=C["fg"], font=self.f_btn)
+        ob = BTN["open"][1 if oh else 0]
+        cv.create_oval(Wd - 65, 11, Wd - 41, 35, fill=ob[0], outline=ob[2])
+        cv.create_text(Wd - 53, 23, text="↗", fill=ob[3], font=self.f_btn)
         hits.append((Wd - 65, 11, Wd - 41, 35, "open"))
         # time + status line
         cv.create_text(16, 76, text=mmss(rem) if rem is not None else "--:--", anchor="w", fill=C["fg"], font=self.f_time)
@@ -613,14 +637,13 @@ class Bubble:
         btns = self.buttons()
         x, y = 16, 134
         for text, cmd, primary in btns:
-            bw = self.f_btn.measure(text) + 28
+            bw = self.f_btn.measure(text) + 26
             hov = self.btn_hover == cmd
-            base, hcol = BTN.get(cmd, ((C["acc"], C["acc_h"]) if primary else (C["ghost"], C["ghost_h"])))
-            fill = hcol if hov else base
+            top, bot, border, fg = BTN.get(cmd, BTN["pause"])[1 if hov else 0]
             lift = 2 if hov else 0
-            rounded(cv, x, y + 3, x + bw, y + 31, 12, fill=C["shadow"], outline="")
-            rounded(cv, x, y - lift, x + bw, y + 28 - lift, 12, fill=fill, outline="#ffffff" if hov else "")
-            cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=C["fg"], font=self.f_btn)
+            rounded(cv, x + 1, y + 3, x + bw - 1, y + 30, 13, fill="#2b2960" if primary else C["shadow"], outline="")
+            grad_pill(cv, x, y - lift, x + bw, y + 28 - lift, top, bot, border)
+            cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=fg, font=self.f_btn)
             hits.append((x, y - 4, x + bw, y + 32, cmd))
             x += bw + 8
         if not btns:
