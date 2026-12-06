@@ -20,3 +20,4 @@ __pycache__/
 *.pyc
 *.log
 tools/push-log.txt
+config/webauthn.json

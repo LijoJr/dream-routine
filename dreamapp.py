@@ -230,6 +230,220 @@ def locked_out():
         return len(FAILS) >= 5 and now - FAILS[-1] < 60
 
 
+# ---------------- fingerprint sign-in (Windows Hello via WebAuthn) ----------------
+# Only the PUBLIC key of a Windows Hello credential is stored (config/webauthn.json, never in Git).
+# The fingerprint itself never leaves Windows; the browser only returns a signature we check here.
+import base64
+
+WA_REL = A("config/webauthn.json")
+WA_RP = "localhost"  # WebAuthn needs a host name, so the app must be opened at http://localhost:8788
+WA_PENDING = {"reg": {}, "login": {}}
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def unb64u(s):
+    s = str(s)
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def cbor(d, i=0):
+    """Tiny CBOR reader — just enough for WebAuthn attestation objects and COSE keys."""
+    ib = d[i]
+    mt, ai = ib >> 5, ib & 31
+    i += 1
+    if ai < 24:
+        val = ai
+    elif ai in (24, 25, 26, 27):
+        n = 1 << (ai - 24)
+        val, i = int.from_bytes(d[i:i + n], "big"), i + n
+    else:
+        raise ValueError("cbor: unsupported length")
+    if mt == 0:
+        return val, i
+    if mt == 1:
+        return -1 - val, i
+    if mt == 2:
+        return d[i:i + val], i + val
+    if mt == 3:
+        return d[i:i + val].decode("utf-8"), i + val
+    if mt == 4:
+        out = []
+        for _ in range(val):
+            v, i = cbor(d, i)
+            out.append(v)
+        return out, i
+    if mt == 5:
+        out = {}
+        for _ in range(val):
+            k, i = cbor(d, i)
+            v, i = cbor(d, i)
+            out[k] = v
+        return out, i
+    if mt == 7:
+        return {20: False, 21: True, 22: None}.get(ai), i
+    raise ValueError("cbor: unsupported type")
+
+
+# P-256 (secp256r1) for ES256 signatures
+_P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+_G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def _ec_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    (x1, y1), (x2, y2) = p1, p2
+    if x1 == x2 and (y1 + y2) % _P == 0:
+        return None
+    if p1 == p2:
+        lam = (3 * x1 * x1 - 3) * pow(2 * y1, -1, _P) % _P
+    else:
+        lam = (y2 - y1) * pow(x2 - x1, -1, _P) % _P
+    x3 = (lam * lam - x1 - x2) % _P
+    return x3, (lam * (x1 - x3) - y1) % _P
+
+
+def _ec_mul(k, pt):
+    r = None
+    while k:
+        if k & 1:
+            r = _ec_add(r, pt)
+        pt, k = _ec_add(pt, pt), k >> 1
+    return r
+
+
+def _der_sig(sig):
+    if sig[0] != 0x30:
+        raise ValueError("bad DER")
+    i = 2
+    vals = []
+    for _ in range(2):
+        if sig[i] != 0x02:
+            raise ValueError("bad DER")
+        n = sig[i + 1]
+        vals.append(int.from_bytes(sig[i + 2:i + 2 + n], "big"))
+        i += 2 + n
+    return vals
+
+
+def verify_sig(key, data, sig):
+    h = hashlib.sha256(data).digest()
+    if key["alg"] == -7:  # ES256
+        x, y = int(key["x"], 16), int(key["y"], 16)
+        if (y * y - (x ** 3 - 3 * x + _B)) % _P:
+            return False
+        r, s_ = _der_sig(sig)
+        if not (0 < r < _N and 0 < s_ < _N):
+            return False
+        w = pow(s_, -1, _N)
+        z = int.from_bytes(h, "big")
+        pt = _ec_add(_ec_mul(z * w % _N, _G), _ec_mul(r * w % _N, (x, y)))
+        return pt is not None and pt[0] % _N == r
+    if key["alg"] == -257:  # RS256 (PKCS#1 v1.5)
+        n, e = int(key["n"], 16), int(key["e"], 16)
+        k = (n.bit_length() + 7) // 8
+        em = pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big")
+        t = bytes.fromhex("3031300d060960864801650304020105000420") + h
+        return hmac.compare_digest(em, b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t)
+    return False
+
+
+def wa_load():
+    try:
+        return json.loads(read(WA_REL))
+    except Exception:
+        return {"creds": []}
+
+
+def wa_save(d):
+    write(WA_REL, json.dumps(d, indent=1))
+
+
+def wa_challenge(kind):
+    c = secrets.token_bytes(32)
+    now = time.time()
+    with LOCK:
+        pend = WA_PENDING[kind]
+        for k in [k for k, t in pend.items() if now - t > 120]:
+            pend.pop(k, None)
+        pend[b64u(c)] = now
+    return b64u(c)
+
+
+def wa_client_data(raw, kind):
+    """Check clientDataJSON: right ceremony, a challenge we issued (single use), our own origin."""
+    cd = json.loads(raw)
+    if cd.get("type") != ("webauthn.create" if kind == "reg" else "webauthn.get"):
+        raise ValueError("wrong ceremony")
+    if cd.get("origin") != f"http://{WA_RP}:{PORT}":
+        raise ValueError("wrong origin")
+    with LOCK:
+        t = WA_PENDING[kind].pop(cd.get("challenge", ""), None)
+    if not t or time.time() - t > 120:
+        raise ValueError("challenge expired, try again")
+
+
+def wa_auth_data(ad):
+    if ad[:32] != hashlib.sha256(WA_RP.encode()).digest():
+        raise ValueError("wrong site")
+    flags = ad[32]
+    if not (flags & 1 and flags & 4):  # user present + user verified (fingerprint / PIN)
+        raise ValueError("Windows Hello did not verify you")
+    return flags, int.from_bytes(ad[33:37], "big")
+
+
+def wa_register(user, b):
+    wa_client_data(unb64u(b["clientDataJSON"]), "reg")
+    att, _ = cbor(unb64u(b["attestationObject"]))
+    ad = att["authData"]
+    flags, count = wa_auth_data(ad)
+    if not flags & 64:
+        raise ValueError("no credential in the response")
+    n = int.from_bytes(ad[53:55], "big")
+    cid = ad[55:55 + n]
+    cose, _ = cbor(ad, 55 + n)
+    alg = cose.get(3)
+    if alg == -7 and cose.get(1) == 2 and cose.get(-1) == 1:
+        key = {"alg": -7, "x": cose[-2].hex(), "y": cose[-3].hex()}
+    elif alg == -257 and cose.get(1) == 3:
+        key = {"alg": -257, "n": cose[-1].hex(), "e": cose[-2].hex()}
+    else:
+        raise ValueError(f"unsupported key type {alg}")
+    d = wa_load()
+    d["creds"] = [c for c in d.get("creds", []) if c["id"] != b64u(cid)] + [{
+        "id": b64u(cid), "user": user, "key": key, "count": count,
+        "label": str(b.get("label") or "Windows Hello")[:40], "added": datetime.date.today().isoformat()}]
+    wa_save(d)
+
+
+def wa_login(b):
+    d = wa_load()
+    cred = next((c for c in d.get("creds", []) if c["id"] == str(b.get("id", ""))), None)
+    if not cred:
+        raise ValueError("this fingerprint is not set up here")
+    raw = unb64u(b["clientDataJSON"])
+    wa_client_data(raw, "login")
+    ad = unb64u(b["authenticatorData"])
+    _, count = wa_auth_data(ad)
+    if not verify_sig(cred["key"], ad + hashlib.sha256(raw).digest(), unb64u(b["signature"])):
+        raise ValueError("signature check failed")
+    if count and count <= cred.get("count", 0):
+        raise ValueError("credential counter went backwards")
+    if cred["user"] != auth_user():
+        raise ValueError("this fingerprint belongs to an old account")
+    cred["count"] = count
+    wa_save(d)
+    return cred["user"]
+
+
 # ---------------- settings ----------------
 def load_settings():
     s = json.loads(json.dumps(DEFAULT_SETTINGS))
@@ -684,6 +898,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 u = self._user()
                 st = load_settings()
                 return self._json({"authed": bool(u), "user": u or "", "setup_needed": not auth_exists(),
+                                   "fingerprint": bool(wa_load().get("creds")),
                                    "look": {"theme": st["theme"], "accent": st["accent"], "accent2": st["accent2"]}})
             if p == "/api/widget/state":
                 if not hmac.compare_digest(self.headers.get("X-Widget-Token", ""), WIDGET["token"]):
@@ -786,6 +1001,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.8)
                 return self._send(401, "Wrong username or password")
 
+            if p == "/api/webauthn/login/options":
+                creds = wa_load().get("creds", [])
+                if not creds:
+                    return self._send(404, "No fingerprint set up yet — sign in with your password, then Settings → Fingerprint")
+                return self._json({"challenge": wa_challenge("login"), "rpId": WA_RP, "timeout": 60000, "userVerification": "required",
+                                   "allowCredentials": [{"type": "public-key", "id": c["id"], "transports": ["internal"]} for c in creds]})
+            if p == "/api/webauthn/login":
+                if locked_out():
+                    return self._send(429, "Too many attempts — wait a minute and try again")
+                try:
+                    who = wa_login(b)
+                except Exception as e:
+                    with LOCK:
+                        FAILS.append(time.time())
+                    return self._send(401, f"Fingerprint sign-in failed: {e}")
+                return self._send(200, "ok", cookie=self._cookie(new_session(who)))
+
             if p == "/api/widget/cmd":
                 if not hmac.compare_digest(self.headers.get("X-Widget-Token", ""), WIDGET["token"]):
                     return self._send(403, "bad widget token")
@@ -817,6 +1049,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     with LOCK:
                         SESSIONS.pop(tok, None)
                 return self._send(200, "ok", cookie=self._cookie("", 0))
+            if p == "/api/webauthn/register/options":
+                if not check_auth(user, str(b.get("password", ""))):
+                    time.sleep(0.8)
+                    return self._send(401, "Password is wrong")
+                creds = wa_load().get("creds", [])
+                return self._json({"challenge": wa_challenge("reg"), "rp": {"name": "Dream Routine", "id": WA_RP},
+                                   "user": {"id": b64u(hashlib.sha256(user.encode()).digest()[:16]), "name": user, "displayName": user},
+                                   "pubKeyCredParams": [{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -257}],
+                                   "authenticatorSelection": {"authenticatorAttachment": "platform", "userVerification": "required",
+                                                              "residentKey": "discouraged"},
+                                   "excludeCredentials": [{"type": "public-key", "id": c["id"]} for c in creds],
+                                   "timeout": 60000, "attestation": "none"})
+            if p == "/api/webauthn/register":
+                try:
+                    wa_register(user, b)
+                except Exception as e:
+                    return self._send(400, f"Could not save the fingerprint: {e}")
+                return self._json({"ok": True})
+            if p == "/api/webauthn/list":
+                return self._json({"creds": [{"id": c["id"], "label": c.get("label", ""), "added": c.get("added", "")}
+                                             for c in wa_load().get("creds", [])]})
+            if p == "/api/webauthn/remove":
+                d = wa_load()
+                d["creds"] = [c for c in d.get("creds", []) if c["id"] != str(b.get("id", ""))] if b.get("id") else []
+                wa_save(d)
+                return self._json({"ok": True})
             if p == "/api/password":
                 if not check_auth(user, str(b.get("old", ""))):
                     time.sleep(0.8)
@@ -1019,6 +1277,8 @@ button.icon,.seg button{background:transparent;box-shadow:none}
 .nav.on{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 92%,#fff),var(--acc));box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .clickable:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 var(--hl),0 14px 32px rgba(0,0,0,.26)}
 .sq{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(0,0,0,.25)}
+.fpbtn{margin:14px auto 0;display:flex;align-items:center;gap:8px;padding:10px 20px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.14);color:#fff;font-weight:600;font-size:14px;backdrop-filter:blur(14px);cursor:pointer;transition:transform .15s,background .15s}
+.fpbtn:hover{transform:translateY(-2px);background:rgba(255,255,255,.24)}.fpic{font-size:18px}
 #auth{background:transparent;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9vh 0 7vh;color:#fff}
 #auth[hidden]{display:none!important}
 .lkclock{text-align:center;animation:rise .4s ease-out;text-shadow:0 2px 18px rgba(0,0,0,.25)}
@@ -1238,7 +1498,31 @@ try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
 
 /* ---------- auth ---------- */
-function showAuth(mode){
+const b64uBuf=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;};
+const bufB64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/[+]/g,'-').replace(/[/]/g,'_').replace(/=+$/,'');
+const fpReady=()=>!!(window.PublicKeyCredential&&location.hostname==='localhost');
+async function fingerprintLogin(){
+  const err=$('#aerr');if(err)err.textContent='';
+  if(!fpReady())return void(err&&(err.textContent='Open the app at http://localhost:8788 to use the fingerprint.'));
+  try{const or=await fetch('/api/webauthn/login/options',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!or.ok){if(err)err.textContent=await or.text();return;}
+    const o=await or.json();o.challenge=b64uBuf(o.challenge);o.allowCredentials=o.allowCredentials.map(c=>({...c,id:b64uBuf(c.id)}));
+    const c=await navigator.credentials.get({publicKey:o});
+    const r=await fetch('/api/webauthn/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,
+      clientDataJSON:bufB64u(c.response.clientDataJSON),authenticatorData:bufB64u(c.response.authenticatorData),signature:bufB64u(c.response.signature)})});
+    if(r.ok)return boot();
+    if(err)err.textContent=await r.text();
+  }catch(e){if(err)err.textContent=e.name==='NotAllowedError'?'Fingerprint cancelled — try again or use your password.':'Fingerprint: '+e.message;}
+}
+async function fingerprintSetup(pw){
+  if(!fpReady())throw new Error('Open the app at http://localhost:8788 (not 127.0.0.1) to set up the fingerprint');
+  const o=await api('/api/webauthn/register/options',{password:pw});
+  o.challenge=b64uBuf(o.challenge);o.user.id=b64uBuf(o.user.id);o.excludeCredentials=o.excludeCredentials.map(c=>({...c,id:b64uBuf(c.id)}));
+  let c;try{c=await navigator.credentials.create({publicKey:o});}
+  catch(e){throw new Error(e.name==='NotAllowedError'?'Cancelled, or Windows Hello is not set up (Windows Settings → Accounts → Sign-in options → Fingerprint)':e.name==='InvalidStateError'?'This PC is already set up':e.message);}
+  await api('/api/webauthn/register',{clientDataJSON:bufB64u(c.response.clientDataJSON),attestationObject:bufB64u(c.response.attestationObject),label:'Windows Hello · this PC'});
+}
+function showAuth(mode,fp){
   STATE.loops.forEach(clearInterval);STATE.loops=[];if(STATE.wk){STATE.wk.terminate();STATE.wk=null;}
   $('#app').hidden=true;const a=$('#auth');a.hidden=false;const setup=mode==='setup';
   let nm='';try{nm=localStorage.getItem('dr_name')||'';}catch(e){}
@@ -1256,6 +1540,7 @@ function showAuth(mode){
     ${setup?'<input id="ap2" class="pillin" type="password" placeholder="Confirm password" autocomplete="new-password" required><button type="submit" id="abtn" class="pillbtn">Create account</button>':''}
     ${setup?'':'<div class="enterhint">Press <kbd>Enter ↵</kbd> or tap the arrow to sign in</div>'}
     <div id="aerr" class="err"></div></form>
+   ${!setup&&fp?'<button type="button" id="afp" class="fpbtn"><span class="fpic">👆</span> Sign in with fingerprint</button>':''}
    ${setup?'':'<div class="lockhint small">Forgot it? Delete <code>Dream App/config/auth.json</code> and reopen the app.</div>'}</div>`;
   $('#af').onsubmit=async e=>{e.preventDefault();if(window._authBusy)return;const u=$('#au').value.trim(),p=$('#ap').value;
     if(setup){if(p.length<8)return void($('#aerr').textContent='Use at least 8 characters.');if(p!==$('#ap2').value)return void($('#aerr').textContent='Passwords do not match.');}
@@ -1271,6 +1556,7 @@ function showAuth(mode){
       showAuth('login');$('#au').value=u;$('#aerr').textContent='An account already exists — sign in with its password.';$('#ap').focus();return;}
     $('#aerr').textContent=await r.text();$('#ap').value='';$('#ap').focus();
     const lf=$('#af');lf.classList.remove('shake');void lf.offsetWidth;lf.classList.add('shake');};
+  if($('#afp'))$('#afp').onclick=fingerprintLogin;
   const tick=()=>{const d=new Date(),t=$('#lktime'),dt=$('#lkdate');if(!t)return;
     t.textContent=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true}).replace(/\s?[AP]M/i,'');
     dt.textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});};
@@ -1281,7 +1567,7 @@ async function boot(){
   const s=await (await fetch('/api/session')).json();
   if(s.look)applyTheme(s.look);
   if(s.setup_needed)return showAuth('setup');
-  if(!s.authed)return showAuth('login');
+  if(!s.authed)return showAuth('login',s.fingerprint);
   $('#auth').hidden=true;$('#app').hidden=false;$('#who').textContent=s.user;$('#whoav').textContent=(s.user||'?')[0].toUpperCase();
   S=await api('/api/settings');applyTheme();try{localStorage.setItem('dr_name',S.name||'');}catch(e){}
   askNotifyPermission();
@@ -2118,6 +2404,10 @@ async function vSettings(m){
        <label class="full">Current password<input type="password" id="s-po" autocomplete="current-password"></label>
        <label class="wide">New password<input type="password" id="s-pn" autocomplete="new-password"></label><label class="wide">Confirm new<input type="password" id="s-pc" autocomplete="new-password"></label></div>
        <div class="row"><button class="ghost" id="s-pw">Change password</button></div></div>
+      <div class="glass card"><h3>👆 Fingerprint sign-in</h3><div class="lbl small" style="margin-bottom:10px">Uses Windows Hello (the same fingerprint as your Windows login). Your password still works as a backup. Only a public key is saved, in <code>config/webauthn.json</code> — never in Git.</div>
+       <div id="s-fpl" class="lbl small" style="margin-bottom:8px">Checking…</div>
+       <div class="form"><label class="full">Confirm with your password<input type="password" id="s-fpw" autocomplete="current-password"></label></div>
+       <div class="row"><button id="s-fpadd">👆 Set up fingerprint</button><button class="ghost" id="s-fprm" hidden>🗑️ Remove</button></div></div>
      </div></div>
      <div class="savebar"><button id="s-save">Save</button><button class="ghost" id="s-cancel">Discard changes</button></div></div>`;
     const live=()=>applyTheme(s);
@@ -2137,6 +2427,12 @@ async function vSettings(m){
     $('#s-cancel').onclick=()=>{applyTheme();go('settings');};
     $('#s-pw').onclick=async()=>{const o=$('#s-po').value,n=$('#s-pn').value;if(n.length<8)return toast('New password: at least 8 characters','err');if(n!==$('#s-pc').value)return toast('New passwords do not match','err');
       try{await api('/api/password',{old:o,new:n});toast('✓ Password changed');['#s-po','#s-pn','#s-pc'].forEach(x=>$(x).value='');}catch(e){toast(e.message,'err');}};
+    const fpList=async()=>{try{const r=await api('/api/webauthn/list',{});const l=$('#s-fpl');if(!l)return;
+      l.innerHTML=r.creds.length?r.creds.map(c=>`✅ ${esc(c.label)} · added ${esc(c.added)}`).join('<br>'):(fpReady()?'❌ Not set up yet':'⚠️ Open the app at http://localhost:8788 to use the fingerprint');
+      $('#s-fprm').hidden=!r.creds.length;$('#s-fpadd').textContent=r.creds.length?'👆 Set up again':'👆 Set up fingerprint';}catch(e){}};
+    fpList();
+    $('#s-fpadd').onclick=async()=>{try{await fingerprintSetup($('#s-fpw').value);$('#s-fpw').value='';toast('✅ Fingerprint saved — use it on the lock screen');fpList();}catch(e){toast(e.message,'err');}};
+    $('#s-fprm').onclick=async()=>{if(!confirm('Remove fingerprint sign-in? Your password keeps working.'))return;await api('/api/webauthn/remove',{});toast('Fingerprint sign-in removed');fpList();};
   };
   draw();
 }
