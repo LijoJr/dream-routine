@@ -42,6 +42,9 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.3.0 — 2026-12-06
+- change (his ask): the clock icon always stays; while a session runs, a small time caption (dot in the state colour + mm:ss) sits just below the icon instead of replacing it. Right-click → "Hide/Show the time under the clock"
+
 ## v3.2.0 — 2026-12-06
 - fix: 🫧 showed "Closed" while the app was open — Windows/corporate proxy settings made Python send the local request through the proxy. The widget now always talks to 127.0.0.1 directly (ProxyHandler({})), and logs the first connection error to widget.log
 - fix: no duplicate timers — the in-app floating timer hides while the desktop bubble is on

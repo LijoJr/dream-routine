@@ -72,7 +72,7 @@ C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mu
 DOT = {"focus": "#7d7bff", "break": "#30d158", "last5": "#ff9f0a", "paused": "#9a9ab0", "none": "#7d7bff"}
 REST_ALPHA, HOVER_ALPHA = 235, 255
 MODE_FILE = os.path.join(APP_DIR, "config", "widget.mode")   # "time" (default) or "icon"
-PILL_W, PILL_H = 116, 44
+PILL_W, PILL_H = 72, 24      # small time caption under the clock
 
 
 def token():
@@ -253,7 +253,7 @@ class Bubble:
                 self.mode = f.read().strip() or "time"
         except OSError:
             self.mode = "time"
-        self.f_pill = tkfont.Font(family="Segoe UI", size=-22, weight="bold")
+        self.f_pill = tkfont.Font(family="Segoe UI", size=-13, weight="bold")
         self.f_pill_s = tkfont.Font(family="Segoe UI Semibold", size=-10)
         threading.Thread(target=self.listen, daemon=True).start()
         self.poll()
@@ -329,7 +329,7 @@ class Bubble:
     # ---------- smooth floating animation (window stays still; frames move in half-pixel steps) ----------
     def animate(self):
         if not self.drag:
-            target = -3.0 if self.hover else (0.0 if (self.card or self.show_time()) else 3.2 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.6))
+            target = -3.0 if self.hover else (0.0 if self.card else 3.2 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.6))
             self.cur_off += (target - self.cur_off) * (0.18 if self.hover else 0.35)
             self.cur_alpha += ((HOVER_ALPHA if (self.hover or self.card) else REST_ALPHA) - self.cur_alpha) * 0.2
             rem, _, _, _ = self.numbers()
@@ -341,7 +341,7 @@ class Bubble:
         return self.mode == "time" and self.ok and bool(s) and bool(s.get("active"))
 
     def sync_pill(self, off):
-        """Time-only pill while a session is active; the icon comes back when nothing is running."""
+        """Small time caption under the clock icon while a session is active."""
         if self.show_time():
             if not self.pill:
                 self.pill, self.pcv = popup_window(self.root, PILL_W, PILL_H)
@@ -352,7 +352,7 @@ class Bubble:
                 self.pcv.bind("<Button-3>", lambda e: self.toggle_menu())
                 self.pcv.config(cursor="hand2")
             x = self.bx + (W - PILL_W) / 2
-            y = self.by + (H - PILL_H) / 2 + round(off)
+            y = self.by + H - 12
             self.pill.geometry(f"{PILL_W}x{PILL_H}+{int(x)}+{int(y)}")
             self.draw_pill()
             return True
@@ -368,22 +368,12 @@ class Bubble:
         st = self.status(rem)
         col = DOT[st]
         hov = self.hover
-        rounded(cv, 2, 4, PILL_W - 1, PILL_H - 1, 18, fill=C["shadow"], outline="")
-        rounded(cv, 1, 1, PILL_W - 3, PILL_H - 4, 18, fill=C["head"] if hov else C["bg"], outline=col, width=2)
-        if prog > 0:  # thin progress line along the bottom
-            rounded(cv, 14, PILL_H - 10, 14 + (PILL_W - 31) * min(1, prog), PILL_H - 8, 1, fill=col, outline="")
-        icon = "☕" if self.is_break() else ("⏸" if st == "paused" else "⏱")
-        cv.create_text(20, (PILL_H - 4) / 2, text=icon, fill=col, font=self.f_pill_s)
-        cv.create_text(PILL_W / 2 + 8, (PILL_H - 6) / 2, text=mmss(rem) if rem is not None else "--:--", fill=C["fg"], font=self.f_pill)
+        rounded(cv, 1, 1, PILL_W - 2, PILL_H - 2, 11, fill=C["head"] if hov else C["bg"], outline=col, width=1)
+        cv.create_oval(9, PILL_H / 2 - 3, 15, PILL_H / 2 + 3, fill=col, outline="")
+        cv.create_text(PILL_W / 2 + 5, PILL_H / 2, text=mmss(rem) if rem is not None else "--:--", fill=C["fg"], font=self.f_pill)
 
     def paint(self, art, off):
-        if self.sync_pill(off):  # pill on screen: hide the icon (fully transparent)
-            if self.layer.ok:
-                self.layer.show(art, off, self.bx, self.by, 0)
-            else:
-                self.cv.delete("all")
-                self.art = None
-            return
+        self.sync_pill(off)  # small time caption under the icon while a session runs
         if self.layer.ok:
             self.layer.show(art, off, self.bx, self.by, self.cur_alpha)
             return
@@ -579,7 +569,7 @@ class Bubble:
             elif s.get("active") and s.get("mode") == "timer":
                 items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10")]
         items += [("▤", "Show details", "details"),
-                  ("◷", "Show the icon only" if self.mode == "time" else "Show the time while running", "mode"),
+                  ("◷", "Hide the time under the clock" if self.mode == "time" else "Show the time under the clock", "mode"),
                   ("—", "", None), ("✕", "Hide the clock", "hide")]
         return items
 
