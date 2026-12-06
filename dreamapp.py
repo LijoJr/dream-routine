@@ -27,8 +27,9 @@ import urllib.parse
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(APP_DIR)            # the Dream Routine folder
 APP_REL = os.path.basename(APP_DIR)        # "Dream App"
-PORT = 8788
+PORT = int(os.environ.get("DREAM_PORT", "8788"))  # tests run a copy on another port
 ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 INTERVAL = {1: 0, 2: 1, 3: 3, 4: 7, 5: 14}  # Leitner box -> days until next review
 SESSION_TTL = 12 * 3600
 PBKDF2_ITER = 200_000
@@ -90,9 +91,36 @@ def append(rel, text):
         f.write(text)
 
 
+def norm_rel(rel):
+    """'notes/../x' → 'x'; None when the path leaves the folder or is absolute."""
+    import posixpath
+    rel = str(rel).replace("\\", "/")
+    if rel.startswith("/") or re.match(r"^[A-Za-z]:", rel):
+        return None
+    n = posixpath.normpath(rel)
+    return None if n == ".." or n.startswith("../") or n == "." else n
+
+
 def writable(rel):
-    rel = rel.replace("\\", "/")
-    return os.path.basename(rel) == "FINDINGS.md" or (rel.startswith("notes/") and rel.endswith(".md"))
+    n = norm_rel(rel)
+    if not n:
+        return False
+    low = n.lower()  # Windows paths are case-insensitive
+    if low.startswith(APP_REL.lower() + "/config/") or low == "tasks/private.md":
+        return False
+    return os.path.basename(n) == "FINDINGS.md" or (low.startswith("notes/") and low.endswith(".md"))
+
+
+def locked_path(rel):
+    """Files the app must never serve: sign-in data, bubble token, fingerprint keys, private tasks, lab solutions."""
+    try:
+        full = os.path.normcase(safe(rel))
+    except ValueError:
+        return True
+    cfg = os.path.normcase(os.path.realpath(os.path.join(APP_DIR, "config")))
+    priv = os.path.normcase(os.path.realpath(os.path.join(ROOT, "tasks", "private.md")))
+    parts = full.replace("\\", "/").split("/")
+    return full == cfg or full.startswith(cfg + os.sep) or full == priv or "solutions" in parts
 
 
 def _md_table_rows(lines, start):
@@ -184,6 +212,9 @@ WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
 WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage"}
 FAILS = []
 LOCK = threading.Lock()
+FILE_LOCK = threading.RLock()
+MUTATING = {"/api/settings", "/api/timer", "/api/sessions", "/api/save", "/api/card", "/api/quiz-result", "/api/log",
+            "/api/inbox", "/api/focus", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
 
 
 def auth_exists():
@@ -538,7 +569,18 @@ WATCH_FILES = ["06-Weekly-Log.md", "03-Daily-Routine.md", "04-90-Day-Plan.md", "
 WATCH_DIRS = ["notes", "labs", A("inbox"), A("flashcards"), A("quizzes"), A("config"), A("data")]
 
 
+_FP = {"t": 0.0, "v": ""}
+
+
 def fingerprint():
+    now = time.time()
+    if now - _FP["t"] < 0.5:
+        return _FP["v"]
+    _FP["v"], _FP["t"] = _fingerprint(), now
+    return _FP["v"]
+
+
+def _fingerprint():
     h = hashlib.md5()
     for rel in WATCH_FILES:
         try:
@@ -887,7 +929,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _cookie(tok, max_age=SESSION_TTL):
         return f"dr_session={tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
 
+    def _host_ok(self):
+        """DNS-rebinding guard: only answer requests addressed to this PC's own app."""
+        return self.headers.get("Host", "") in ALLOWED_HOSTS
+
     def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, "bad host")
         try:
             url = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(url.query)
@@ -905,7 +953,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(403, "bad widget token")
                 if time.time() - WIDGET.get("off", 0) > 3:
                     WIDGET["seen"] = time.time()
-                return self._json({"state": WIDGET["state"], "now": time.time() * 1000})
+                with LOCK:
+                    show, WIDGET["show"] = WIDGET.get("show", False), False
+                return self._json({"state": WIDGET["state"], "now": time.time() * 1000, "show": show})
             if not self._user():
                 return self._send(401, "sign in required")
             if p == "/api/settings":
@@ -947,10 +997,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if p == "/api/agenda":
                 return self._json(today_agenda(q.get("date", [None])[0]))
             if p == "/api/widget/status":
-                log = read(A("config/widget.log"))[-600:]
-                lines = [ln for ln in log.splitlines() if ln.strip()]
-                bad = next((ln for ln in reversed(lines[-3:]) if any(k in ln for k in ("missing", "cannot", "Traceback", "failed", "Error"))), "")
-                return self._json({"alive": time.time() - WIDGET.get("seen", 0) < 6, "error": bad[20:] if bad else ""})
+                alive = time.time() - WIDGET.get("seen", 0) < 6
+                return self._json({"alive": alive, "error": "" if alive else widget_error()})
             if p == "/api/tips":
                 return self._json(parse_tips())
             if p == "/api/notes":
@@ -958,7 +1006,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(md_files("notes"))
             if p == "/api/file":
                 rel = q.get("path", [""])[0].replace("\\", "/")
-                if "/solutions/" in rel or rel.startswith(A("config")):
+                if locked_path(rel):
                     return self._send(403, "locked in the app")
                 fp = safe(rel)
                 if not os.path.exists(fp):  # fresh install: friendly placeholder instead of an error
@@ -972,6 +1020,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(500, f"error: {e}")
 
     def do_POST(self):
+        if not self._host_ok():
+            return self._send(403, "bad host")
+        if self.path in MUTATING:  # read-modify-write on files: one at a time, so parallel requests never lose data
+            with FILE_LOCK:
+                return self._do_post()
+        return self._do_post()
+
+    def _do_post(self):
         try:
             origin = self.headers.get("Origin")
             if origin and origin not in ALLOWED_ORIGINS:
@@ -1042,7 +1098,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 threading.Thread(target=restart_server, daemon=True).start()
                 return self._json({"ok": True})
             if p == "/api/widget/launch":
-                return self._json({"ok": launch_widget()})
+                return self._json(request_widget_launch())
             if p == "/api/widget/stop":
                 stop_widget()
                 WIDGET["seen"] = 0
@@ -1111,7 +1167,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if p == "/api/save":
                 if not writable(b["path"]):
                     return self._send(403, "only FINDINGS.md and notes/*.md are editable")
-                write(b["path"], b["content"])
+                write(norm_rel(b["path"]), b["content"])
             elif p == "/api/card":
                 grade_card(b["id"], b["result"])
             elif p == "/api/quiz-result":
@@ -1900,10 +1956,12 @@ async function pushTimerState(){
   _pushBusy=false;}
 async function bubbleStatus(){try{const st=await api('/api/widget/status');STATE.bubbleOn=!!st.alive;}catch(e){}updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return STATE.bubbleOn;}
 const bubbleLabel=()=>STATE.bubbleOn?'🫧 Bubble: <b style="color:#30d158">On</b>':'🫧 Bubble: Off';
-async function toggleBubble(){if(STATE.bubbleOn){try{await api('/api/widget/stop',{});}catch(e){}try{localStorage.setItem('dr_bubble','0');}catch(e){}
+async function toggleBubble(){if(STATE.bubbleBusy)return toast('🫧 One moment — the bubble is already starting');if(STATE.bubbleOn){try{await api('/api/widget/stop',{});}catch(e){}try{localStorage.setItem('dr_bubble','0');}catch(e){}
     STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
   launchBubble();}
-async function launchBubble(silent){try{const r=await api('/api/widget/launch',{});try{localStorage.setItem('dr_bubble','1');}catch(e){}if(silent)return;
+async function launchBubble(silent){if(STATE.bubbleBusy)return;STATE.bubbleBusy=true;try{await _launchBubble(silent);}finally{STATE.bubbleBusy=false;}}
+async function _launchBubble(silent){try{const r=await api('/api/widget/launch',{});try{localStorage.setItem('dr_bubble','1');}catch(e){}if(silent)return;
+    if(r.already){STATE.bubbleOn=true;updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();toast('🫧 The bubble is already on — opened its card');return;}
     if(r.ok){toast('🫧 Starting the desktop bubble…');
       for(let k=0;k<15;k++){await new Promise(res=>setTimeout(res,1000));
         let st=null;try{st=await api('/api/widget/status');}catch(e){}
@@ -2482,6 +2540,8 @@ class AppServer(http.server.ThreadingHTTPServer):
     """On Windows SO_REUSEADDR lets two servers listen on the same port at once (requests then hit the old one).
     Use SO_EXCLUSIVEADDRUSE instead, so a second copy fails to start and the old one must be stopped first."""
     allow_reuse_address = os.name != "nt"
+    request_queue_size = 128   # default 5 → connections were reset under bursts
+    daemon_threads = True
 
     def server_bind(self):
         import socket
@@ -2573,6 +2633,37 @@ def take_handoff():
                 WIDGET["token"] = h["widget"]
     except Exception:
         pass
+
+
+WIDGET_LAUNCH = {"busy": False, "at": 0.0}
+
+
+def request_widget_launch():
+    """Many 🫧 clicks → one launch. Already running → leave it alone (it is told to show its card instead)."""
+    now = time.time()
+    with LOCK:
+        if now - WIDGET.get("seen", 0) < 3:
+            WIDGET["show"] = True
+            return {"ok": True, "already": True}
+        if WIDGET_LAUNCH["busy"] or now - WIDGET_LAUNCH["at"] < 10:
+            return {"ok": True, "starting": True}
+        WIDGET_LAUNCH["busy"], WIDGET_LAUNCH["at"] = True, now
+    try:
+        return {"ok": launch_widget()}
+    finally:
+        with LOCK:
+            WIDGET_LAUNCH["busy"] = False
+
+
+def widget_error():
+    """Last error the bubble logged since its most recent start (older lines are history, not news)."""
+    try:
+        lines = [ln for ln in read(A("config/widget.log"))[-1500:].splitlines() if ln.strip()]
+    except Exception:
+        return ""
+    start = max((i for i, ln in enumerate(lines) if " start v" in ln), default=-1)
+    bad = [ln for ln in lines[start + 1:] if any(k in ln for k in ("missing", "cannot", "Traceback", "failed", "Error"))]
+    return bad[-1][20:] if bad else ""
 
 
 def launch_widget():

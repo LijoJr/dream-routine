@@ -86,6 +86,58 @@ def _mix(a, b, t):
     return "#" + "".join(f"{round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t):02x}" for s in (16, 8, 0))
 
 
+def pill_pixels(w, h, top, bot, border, bg, shadow, ss=3):
+    """Anti-aliased pill button as rows of '#rrggbb' (supersampled ss×ss), blended onto the card colour.
+    Image is h+4 px tall: the pill sits on top, a soft shadow peeks out 3 px below it."""
+    def rgb(c):
+        v = int(c[1:], 16)
+        return (v >> 16) & 255, (v >> 8) & 255, v & 255
+    B, BO, SH = rgb(bg), rgb(border), rgb(shadow)
+    T, Bt = rgb(top), rgb(bot)
+    r = h / 2.0
+    rows = []
+    for py in range(h + 4):
+        row = []
+        for px in range(w):
+            acc = [0.0, 0.0, 0.0]
+            for sy in range(ss):
+                for sx in range(ss):
+                    x, y = px + (sx + 0.5) / ss, py + (sy + 0.5) / ss
+                    cx = min(max(x, r), w - r)
+                    d = math.hypot(x - cx, y - r)            # distance from the pill's centre line
+                    ds = math.hypot(x - cx, y - r - 3)        # same, for the shadow 3 px lower
+                    col = B
+                    if ds <= r:
+                        col = tuple(b * 0.45 + s_ * 0.55 for b, s_ in zip(B, SH))
+                    if d <= r:
+                        if d >= r - 1.15:
+                            col = BO
+                        else:
+                            t = min(1.0, max(0.0, y / h))
+                            col = tuple(a * (1 - t) + b * t for a, b in zip(T, Bt))
+                            if y < 3.2:  # glossy top highlight
+                                col = tuple(c + (255 - c) * 0.18 for c in col)
+                    for i in range(3):
+                        acc[i] += col[i]
+            n = ss * ss
+            row.append("#%02x%02x%02x" % tuple(int(round(a / n)) for a in acc))
+        rows.append(row)
+    return rows
+
+
+_PILLS = {}
+
+
+def pill_image(w, h, top, bot, border, bg, shadow):
+    key = (w, h, top, bot, border, bg, shadow)
+    img = _PILLS.get(key)
+    if img is None:
+        img = tk.PhotoImage(width=w, height=h + 4)
+        img.put(" ".join("{" + " ".join(r) + "}" for r in pill_pixels(w, h, top, bot, border, bg, shadow)))
+        _PILLS[key] = img
+    return img
+
+
 def grad_pill(cv, x0, y0, x1, y1, top, bot, border):
     """Rounded pill with a soft top-to-bottom gradient and a 1 px border."""
     h = y1 - y0
@@ -286,6 +338,7 @@ class Bubble:
         threading.Thread(target=self.listen, daemon=True).start()
         self.poll()
         self.animate()
+        self.root.after(900, self.warm_pills)
 
     # ---------- "show yourself" requests from a second launch ----------
     def listen(self):
@@ -465,6 +518,23 @@ class Bubble:
         self.close_menu()
         self.toggle_card()
 
+    def warm_pills(self, todo=None):
+        """Render every button image in the background (one per 40 ms) so the card opens instantly."""
+        if todo is None:
+            labels = [("▶  Start focus", "start"), ("☕  Start break", "go"), ("⏭  Skip break", "skip"), ("▶  Start session", "go"),
+                      ("⏸  Pause", "pause"), ("▶  Resume", "resume"), ("+5 min", "ext5"), ("+10 min", "ext10")]
+            todo = [(t, c, h) for t, c in labels for h in (0, 1)]
+        if not todo or not hasattr(self, "f_btn"):
+            return
+        text, cmd, hov = todo.pop(0)
+        try:
+            top, bot, border, _ = BTN[cmd][hov]
+            pill_image(int(self.f_btn.measure(text) + 26), 28, top, bot, border, C["bg"],
+                       "#3a3880" if cmd in ("start", "go", "resume") else C["shadow"])
+        except Exception as e:
+            return log(f"warm pills: {e}")
+        self.root.after(40, lambda: self.warm_pills(todo))
+
     # ---------- actions ----------
     def hide(self):
         """Same as 'Bubble: Off' in the app: tell the app, then close."""
@@ -525,6 +595,8 @@ class Bubble:
         try:
             r = call("/api/widget/state")
             self.state, self.offset, self.ok = r.get("state") or {}, r.get("now", 0) - time.time() * 1000, True
+            if r.get("show"):  # 🫧 clicked in the app while the clock is already running
+                self.bring_front()
         except Exception as e:
             if self.ok or not getattr(self, "_logged_fail", False):
                 hint = " (token mismatch: an old app server answered — click 🔄 in the app or run Start Dream App)" if "403" in str(e) else ""
@@ -641,9 +713,9 @@ class Bubble:
             bw = self.f_btn.measure(text) + 26
             hov = self.btn_hover == cmd
             top, bot, border, fg = BTN.get(cmd, BTN["pause"])[1 if hov else 0]
-            lift = 2 if hov else 0
-            rounded(cv, x + 1, y + 3, x + bw - 1, y + 30, 13, fill="#2b2960" if primary else C["shadow"], outline="")
-            grad_pill(cv, x, y - lift, x + bw, y + 28 - lift, top, bot, border)
+            lift = 1 if hov else 0
+            img = pill_image(int(bw), 28, top, bot, border, C["bg"], "#3a3880" if primary else C["shadow"])
+            cv.create_image(x, y - lift, image=img, anchor="nw")
             cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=fg, font=self.f_btn)
             hits.append((x, y - 4, x + bw, y + 32, cmd))
             x += bw + 8

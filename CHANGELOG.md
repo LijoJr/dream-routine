@@ -42,6 +42,16 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.7.0 — 2026-12-06 (tested release)
+- test: 🧪 `tests/run_all.py` (+ `tests/Run tests.bat`) — 138 checks on a temporary copy: unit, API, security, concurrency, bubble logic, load, stress, 45 s soak, frontend, brute force, restart. Report in `tests/TEST-REPORT.md`
+- fix (security): `/api/file` could be tricked into serving locked files with paths like `Dream App/./config/auth.json` or `notes/../…` — now resolved to the real path first and blocked (config/, tasks/private.md, solutions)
+- fix (security): `/api/save` accepted `notes/../<any>.md`, so a crafted request could overwrite any Markdown file in the folder — paths are normalised, only notes/*.md and FINDINGS.md
+- fix (security): DNS-rebinding guard — requests must be addressed to localhost/127.0.0.1 on the app's port
+- fix (data loss): parallel saves overwrote each other (60 parallel flashcard grades kept 2; focus minutes 1/60; sessions 0/60). File-changing requests now run one at a time
+- fix (stability): connections were reset under bursts (listen backlog 5 → 128); 150-client burst: 1.6 % errors → 0, /api/sync ~6× faster (folder fingerprint cached 0.5 s)
+- fix: 🫧 many clicks → one launch (server lock + 10 s debounce + app-side guard); clicking while the bubble runs just opens its card; old log errors are no longer shown as "could not start"
+- style: 🫧 card buttons are now anti-aliased images (smooth round edges, gradient, glossy top, soft shadow) instead of jagged canvas shapes; pre-rendered in the background so the card opens instantly
+
 ## v3.6.1 — 2026-12-06
 - fix: 🫧 "HTTP Error 403" — an old app server was still running next to the new one (on Windows two servers could share port 8788, so the old one answered with an old bubble token). Every normal start now stops other copies first, the port is opened exclusively, and the server that launches the bubble rewrites the token file
 - fix: the bubble log explains a 403 (token mismatch) instead of a bare error
