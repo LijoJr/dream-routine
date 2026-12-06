@@ -175,7 +175,7 @@ class Layered:
             res = self.show("n_none", 0.0, x, y, REST_ALPHA)
             err = ctypes.get_last_error()
             vis = bool(u.IsWindowVisible(self.hwnd))
-            log(f"start v3.1: ulw={res} err={err} visible={vis} frames={len(self.index)} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
+            log(f"start v3.3: ulw={res} err={err} visible={vis} frames={len(self.index)} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
             self.ok = res and vis
             if not self.ok:
                 u.SetWindowLongW(self.hwnd, -20, ex)

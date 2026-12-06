@@ -731,7 +731,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(today_agenda(q.get("date", [None])[0]))
             if p == "/api/widget/status":
                 log = read(A("config/widget.log"))[-600:]
-                return self._json({"alive": time.time() - WIDGET.get("seen", 0) < 4, "log": log})
+                lines = [ln for ln in log.splitlines() if ln.strip()]
+                bad = next((ln for ln in reversed(lines[-3:]) if any(k in ln for k in ("missing", "cannot", "Traceback", "failed", "Error"))), "")
+                return self._json({"alive": time.time() - WIDGET.get("seen", 0) < 6, "error": bad[20:] if bad else ""})
             if p == "/api/tips":
                 return self._json(parse_tips())
             if p == "/api/notes":
@@ -1588,9 +1590,12 @@ async function toggleBubble(){if(STATE.bubbleOn){try{await api('/api/widget/stop
     STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
   launchBubble();}
 async function launchBubble(silent){try{const r=await api('/api/widget/launch',{});try{localStorage.setItem('dr_bubble','1');}catch(e){}if(silent)return;
-    if(r.ok){toast('🫧 Starting the desktop bubble…');setTimeout(async()=>{try{const st=await api('/api/widget/status');
-      if(st.alive){STATE.bubbleOn=true;updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();toast('🫧 Desktop bubble is on — it floats on top of every app');}
-      else{toast('🫧 The bubble did not start'+(st.log?': '+st.log.trim().split('\n').pop():'')+' — opening the browser pop-out instead','err');popOut();}}catch(e){}},4500);return;}toast(r.ok?'🫧 Desktop bubble started — it floats over every app':'Could not start the bubble (is tools/timer_widget.pyw there?)',r.ok?'':'err');}catch(e){toast(e.message,'err');}}
+    if(r.ok){toast('🫧 Starting the desktop bubble…');
+      for(let k=0;k<15;k++){await new Promise(res=>setTimeout(res,1000));
+        let st=null;try{st=await api('/api/widget/status');}catch(e){}
+        if(st&&st.alive){STATE.bubbleOn=true;updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();toast('🫧 Desktop bubble is on — it floats on top of every app');return;}
+        if(st&&st.error&&k>=3){toast('🫧 The bubble could not start: '+st.error,'err');return;}}
+      toast('🫧 The bubble is taking long to connect. If you don\'t see the clock, click 🫧 again.','err');return;}toast(r.ok?'🫧 Desktop bubble started — it floats over every app':'Could not start the bubble (is tools/timer_widget.pyw there?)',r.ok?'':'err');}catch(e){toast(e.message,'err');}}
 /* ---------- 🪟 pop-out timer (Dec 4, his ask): always-on-top window above other apps (Document Picture-in-Picture) ---------- */
 let _pipKey='';
 async function popOut(){

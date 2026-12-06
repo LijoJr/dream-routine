@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.3.1 — 2026-12-06
+- fix: false "bubble did not start" — the app checked only 4.5 s after launch (stop old copy + load 230 frames takes longer). It now waits up to 15 s for the clock's first hello
+- fix: the status only reports real errors (missing / cannot / Traceback / failed lines), never a normal start line; alive window 4 → 6 s
+- fix: no more automatic Edge pop-out (with the localhost bar) when the check is slow — just a hint to click 🫧 again
+- log banner says v3.3
+
 ## v3.3.0 — 2026-12-06
 - change (his ask): the clock icon always stays; while a session runs, a small time caption (dot in the state colour + mm:ss) sits just below the icon instead of replacing it. Right-click → "Hide/Show the time under the clock"
 
