@@ -1654,7 +1654,7 @@ function updFloat(force){
     f.addEventListener('pointermove',e=>{if(!drag)return;if(!drag.moved&&Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)<5)return;if(!drag.moved){try{f.setPointerCapture(drag.pid);}catch(_){}}drag.moved=true;f.classList.add('dragging');place(e.clientX-drag.dx,e.clientY-drag.dy);});
     f.addEventListener('pointerup',()=>{if(!drag)return;if(drag.moved){const r=f.getBoundingClientRect();try{localStorage.setItem('dr_float',JSON.stringify({x:r.left,y:r.top}));}catch(e){}f._justDragged=true;setTimeout(()=>{f._justDragged=false;},50);}drag=null;f.classList.remove('dragging');});
     window.addEventListener('resize',()=>{if(f.style.left){const r=f.getBoundingClientRect();place(r.left,r.top);}});}
-  if(STATE.view==='focus'){f.hidden=true;_floatKey='';return;}
+  if(STATE.view==='focus'||STATE.bubbleOn){f.hidden=true;_floatKey='';return;}  /* desktop bubble on = it replaces the in-app floater */
   f.hidden=false;
   const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const last5=work&&!T.waiting&&remaining()<=300;

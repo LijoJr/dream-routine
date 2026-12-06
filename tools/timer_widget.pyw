@@ -71,6 +71,8 @@ C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mu
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
 DOT = {"focus": "#7d7bff", "break": "#30d158", "last5": "#ff9f0a", "paused": "#9a9ab0", "none": "#7d7bff"}
 REST_ALPHA, HOVER_ALPHA = 235, 255
+MODE_FILE = os.path.join(APP_DIR, "config", "widget.mode")   # "time" (default) or "icon"
+PILL_W, PILL_H = 116, 44
 
 
 def token():
@@ -81,11 +83,14 @@ def token():
         return ""
 
 
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # local app: never via a (corporate) proxy
+
+
 def call(path, body=None):
     req = urllib.request.Request(BASE + path, headers={"X-Widget-Token": token(), "Content-Type": "application/json"},
                                  data=json.dumps(body).encode() if body is not None else None,
                                  method="POST" if body is not None else "GET")
-    with urllib.request.urlopen(req, timeout=0.8) as r:
+    with _OPENER.open(req, timeout=1.5) as r:
         return json.loads(r.read().decode())
 
 
@@ -242,6 +247,14 @@ class Bubble:
         self.cv.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.cv.bind("<Leave>", lambda e: setattr(self, "hover", False))
         self.cv.bind("<Button-3>", lambda e: self.toggle_menu())
+        self.pill = None
+        try:
+            with open(MODE_FILE, encoding="utf-8") as f:
+                self.mode = f.read().strip() or "time"
+        except OSError:
+            self.mode = "time"
+        self.f_pill = tkfont.Font(family="Segoe UI", size=-22, weight="bold")
+        self.f_pill_s = tkfont.Font(family="Segoe UI Semibold", size=-10)
         threading.Thread(target=self.listen, daemon=True).start()
         self.poll()
         self.animate()
@@ -316,14 +329,61 @@ class Bubble:
     # ---------- smooth floating animation (window stays still; frames move in half-pixel steps) ----------
     def animate(self):
         if not self.drag:
-            target = -3.0 if self.hover else (0.0 if self.card else 3.2 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.6))
+            target = -3.0 if self.hover else (0.0 if (self.card or self.show_time()) else 3.2 * math.sin((time.time() - self.t0) * 2 * math.pi / 3.6))
             self.cur_off += (target - self.cur_off) * (0.18 if self.hover else 0.35)
             self.cur_alpha += ((HOVER_ALPHA if (self.hover or self.card) else REST_ALPHA) - self.cur_alpha) * 0.2
             rem, _, _, _ = self.numbers()
             self.paint(("h_" if self.hover else "n_") + self.status(rem), self.cur_off)
         self.root.after(30, self.animate)
 
+    def show_time(self):
+        s = self.state
+        return self.mode == "time" and self.ok and bool(s) and bool(s.get("active"))
+
+    def sync_pill(self, off):
+        """Time-only pill while a session is active; the icon comes back when nothing is running."""
+        if self.show_time():
+            if not self.pill:
+                self.pill, self.pcv = popup_window(self.root, PILL_W, PILL_H)
+                for ev, fn in (("<ButtonPress-1>", self.on_press), ("<B1-Motion>", self.on_move), ("<ButtonRelease-1>", self.on_release)):
+                    self.pcv.bind(ev, fn)
+                self.pcv.bind("<Enter>", lambda e: setattr(self, "hover", True))
+                self.pcv.bind("<Leave>", lambda e: setattr(self, "hover", False))
+                self.pcv.bind("<Button-3>", lambda e: self.toggle_menu())
+                self.pcv.config(cursor="hand2")
+            x = self.bx + (W - PILL_W) / 2
+            y = self.by + (H - PILL_H) / 2 + round(off)
+            self.pill.geometry(f"{PILL_W}x{PILL_H}+{int(x)}+{int(y)}")
+            self.draw_pill()
+            return True
+        if self.pill:
+            self.pill.destroy()
+            self.pill = None
+        return False
+
+    def draw_pill(self):
+        cv = self.pcv
+        cv.delete("all")
+        rem, prog, head, sub = self.numbers()
+        st = self.status(rem)
+        col = DOT[st]
+        hov = self.hover
+        rounded(cv, 2, 4, PILL_W - 1, PILL_H - 1, 18, fill=C["shadow"], outline="")
+        rounded(cv, 1, 1, PILL_W - 3, PILL_H - 4, 18, fill=C["head"] if hov else C["bg"], outline=col, width=2)
+        if prog > 0:  # thin progress line along the bottom
+            rounded(cv, 14, PILL_H - 10, 14 + (PILL_W - 31) * min(1, prog), PILL_H - 8, 1, fill=col, outline="")
+        icon = "☕" if self.is_break() else ("⏸" if st == "paused" else "⏱")
+        cv.create_text(20, (PILL_H - 4) / 2, text=icon, fill=col, font=self.f_pill_s)
+        cv.create_text(PILL_W / 2 + 8, (PILL_H - 6) / 2, text=mmss(rem) if rem is not None else "--:--", fill=C["fg"], font=self.f_pill)
+
     def paint(self, art, off):
+        if self.sync_pill(off):  # pill on screen: hide the icon (fully transparent)
+            if self.layer.ok:
+                self.layer.show(art, off, self.bx, self.by, 0)
+            else:
+                self.cv.delete("all")
+                self.art = None
+            return
         if self.layer.ok:
             self.layer.show(art, off, self.bx, self.by, self.cur_alpha)
             return
@@ -381,7 +441,10 @@ class Bubble:
         try:
             r = call("/api/widget/state")
             self.state, self.offset, self.ok = r.get("state") or {}, r.get("now", 0) - time.time() * 1000, True
-        except Exception:
+        except Exception as e:
+            if self.ok or not getattr(self, "_logged_fail", False):
+                log(f"cannot reach the app at {BASE}: {type(e).__name__}: {e}")
+                self._logged_fail = True
             self.ok = False
         self.root.after(1000, self.poll)
 
@@ -515,7 +578,9 @@ class Bubble:
                 items.append(("⏭", "Skip break", "skip"))
             elif s.get("active") and s.get("mode") == "timer":
                 items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10")]
-        items += [("▤", "Show details", "details"), ("—", "", None), ("✕", "Hide the clock", "hide")]
+        items += [("▤", "Show details", "details"),
+                  ("◷", "Show the icon only" if self.mode == "time" else "Show the time while running", "mode"),
+                  ("—", "", None), ("✕", "Hide the clock", "hide")]
         return items
 
     def toggle_menu(self):
@@ -523,13 +588,13 @@ class Bubble:
             return self.close_menu()
         items = self.menu_items()
         mh = 16 + sum(10 if cmd is None else 34 for _, _, cmd in items)
-        self.menu, self.mcv = popup_window(self.root, 210, mh)
+        self.menu, self.mcv = popup_window(self.root, 236, mh)
         self.mgen += 1
         self.mitems, self.menu_hover = items, None
         self.mcv.bind("<Motion>", self.menu_motion)
         self.mcv.bind("<Leave>", lambda e: (self.menu_motion(None), self.root.after(900, lambda g=self.mgen: self.menu_auto_close(g))))
         self.mcv.bind("<Button-1>", self.menu_click)
-        self.place(self.menu, 210, mh, below=True)
+        self.place(self.menu, 236, mh, below=True)
         self.draw_menu()
 
     def menu_auto_close(self, gen):
@@ -568,12 +633,20 @@ class Bubble:
                     return self.root.destroy()
                 if cmd == "details":
                     return None if self.card else self.toggle_card()
+                if cmd == "mode":
+                    self.mode = "icon" if self.mode == "time" else "time"
+                    try:
+                        with open(MODE_FILE, "w", encoding="utf-8") as f:
+                            f.write(self.mode)
+                    except OSError:
+                        pass
+                    return None
                 return self.send(cmd)
 
     def draw_menu(self):
         cv = self.mcv
         cv.delete("all")
-        mw, mh = 210, int(cv.cget("height"))
+        mw, mh = 236, int(cv.cget("height"))
         rounded(cv, 4, 6, mw - 1, mh - 1, 16, fill=C["shadow"], outline="")
         rounded(cv, 1, 1, mw - 4, mh - 5, 16, fill=C["bg"], outline=C["line"])
         for y0, y1, icon, label, cmd in self.menu_rows():

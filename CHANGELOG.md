@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.2.0 — 2026-12-06
+- fix: 🫧 showed "Closed" while the app was open — Windows/corporate proxy settings made Python send the local request through the proxy. The widget now always talks to 127.0.0.1 directly (ProxyHandler({})), and logs the first connection error to widget.log
+- fix: no duplicate timers — the in-app floating timer hides while the desktop bubble is on
+- feat: ⏱ time-only pill — while a session is active the clock shows just the time in a small rounded pill (state colour border, tiny progress line, ☕/⏸/⏱ icon); the icon returns when nothing is running. Right-click → "Show the icon only" / "Show the time while running" (saved in config/widget.mode)
+
 ## v3.1.0 — 2026-12-05
 - feat: 🫧 smooth float — the bob is pre-rendered in half-pixel steps (tools/bubble/frames.bin, 230 frames, 1.5 MB) and the window never moves; hover eases into a lift
 - feat: soft opacity — 92% at rest, fades to 100% on hover / while the card is open
