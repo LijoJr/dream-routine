@@ -2478,6 +2478,33 @@ def stop_widget():
         pass
 
 
+class AppServer(http.server.ThreadingHTTPServer):
+    """On Windows SO_REUSEADDR lets two servers listen on the same port at once (requests then hit the old one).
+    Use SO_EXCLUSIVEADDRUSE instead, so a second copy fails to start and the old one must be stopped first."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        import socket
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def stop_other_servers():
+    """Windows: stop any other running copy of this app server (old versions that still hold the port)."""
+    import subprocess
+    if os.name != "nt":
+        return
+    ps = (f"Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+          f"Where-Object {{ $_.CommandLine -like '*dreamapp.py*' -and $_.ProcessId -ne {os.getpid()} }} | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       capture_output=True, timeout=20, creationflags=0x08000000)
+    except Exception:
+        pass
+
+
 # ---------------- 🔄 restart in place (load a new version without closing the window) ----------------
 SERVER = None
 CODE_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -2552,6 +2579,10 @@ def launch_widget():
     """(Re)start the desktop bubble (Windows: pythonw, no console): stops any old copy first."""
     import subprocess, sys
     stop_widget()
+    try:  # the server that launches the bubble owns the token file (another copy may have overwritten it)
+        write(A("config/widget.token"), WIDGET["token"])
+    except Exception:
+        pass
     time.sleep(0.4)
     script = os.path.join(APP_DIR, "tools", "timer_widget.pyw")
     if not os.path.exists(script):
@@ -2592,6 +2623,8 @@ if __name__ == "__main__":
     import sys
     seed_starter()
     take_handoff()
+    if os.name == "nt" and "--wait" not in sys.argv:
+        stop_other_servers()  # a normal start always replaces old copies (they would answer with an old token)
     if os.name == "nt":
         try:
             import ctypes
@@ -2605,10 +2638,14 @@ if __name__ == "__main__":
     print(f"Dream Routine app → http://localhost:{PORT}   (close this window to stop)")
     for attempt in range(60 if "--wait" in sys.argv else 1):  # after 🔄 Restart, wait for the old copy to free the port
         try:
-            SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            SERVER = AppServer(("127.0.0.1", PORT), Handler)
             break
         except OSError:
             if attempt >= (59 if "--wait" in sys.argv else 0):
-                raise
+                print("Another copy of Dream Routine is holding port 8788 — stopping it and trying again…")
+                stop_other_servers()
+                time.sleep(1.5)
+                SERVER = AppServer(("127.0.0.1", PORT), Handler)
+                break
             time.sleep(0.25)
     SERVER.serve_forever()

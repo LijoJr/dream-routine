@@ -527,7 +527,8 @@ class Bubble:
             self.state, self.offset, self.ok = r.get("state") or {}, r.get("now", 0) - time.time() * 1000, True
         except Exception as e:
             if self.ok or not getattr(self, "_logged_fail", False):
-                log(f"cannot reach the app at {BASE}: {type(e).__name__}: {e}")
+                hint = " (token mismatch: an old app server answered — click 🔄 in the app or run Start Dream App)" if "403" in str(e) else ""
+                log(f"cannot reach the app at {BASE}: {type(e).__name__}: {e}{hint}")
                 self._logged_fail = True
             self.ok = False
         self.root.after(700, self.poll)

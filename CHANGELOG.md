@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.6.1 — 2026-12-06
+- fix: 🫧 "HTTP Error 403" — an old app server was still running next to the new one (on Windows two servers could share port 8788, so the old one answered with an old bubble token). Every normal start now stops other copies first, the port is opened exclusively, and the server that launches the bubble rewrites the token file
+- fix: the bubble log explains a 403 (token mismatch) instead of a bare error
+
 ## v3.6.0 — 2026-12-06
 - feat: 🔄 restart in place — 🔄 button next to "Sign out" (bottom-left) restarts the app server and reloads the window: latest code loads, you stay signed in, the bubble keeps working, and it also snapshots + pushes to GitHub like a normal start
 - feat: 🆕 update banner — when `dreamapp.py` changes on disk (e.g. Claude ships a fix), a banner offers "🔄 Restart now"
