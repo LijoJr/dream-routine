@@ -42,6 +42,13 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v3.4.0 — 2026-12-06
+- fix: "Hide the clock" (now "✕ Turn the bubble off") = 🫧 Bubble: Off in the app — the app is told, the button flips to Off and the bubble no longer comes back on the next app start
+- feat: ⏳ 5-minute alert — Windows notification from the app + the clock beeps once and wiggles, caption turns orange; a small wiggle every minute until the session ends (again after ⏩ +5 / +10)
+- feat: ↗ open the app from the bubble — teal ↗ in the card header, "Open the Focus page" in the right-click menu, or double-click the clock: restores the Dream Routine window and opens Focus
+- style: coloured card buttons — ▶ blue · ⏸ indigo · ⏭ purple · ⏩ +5 amber · ⏩ +10 orange · ↗ teal; white ring on hover
+- perf: less lag between app and bubble — app clock ticks every 0.5 s (commands applied twice as fast), bubble polls every 0.7 s and re-reads 0.4 s / 0.8 s after a click
+
 ## v3.3.1 — 2026-12-06
 - fix: false "bubble did not start" — the app checked only 4.5 s after launch (stop old copy + load 230 frames takes longer). It now waits up to 15 s for the clock's first hello
 - fix: the status only reports real errors (missing / cannot / Traceback / failed lines), never a normal start line; alive window 4 → 6 s

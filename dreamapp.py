@@ -181,7 +181,7 @@ SESSIONS = {}
 # 🫧 desktop bubble widget (tools/timer_widget.pyw): the browser pushes its timer state here every second,
 # the widget reads it with a per-run token (config/widget.token) and can queue simple commands.
 WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
-WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip"}
+WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage"}
 FAILS = []
 LOCK = threading.Lock()
 
@@ -688,7 +688,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if p == "/api/widget/state":
                 if not hmac.compare_digest(self.headers.get("X-Widget-Token", ""), WIDGET["token"]):
                     return self._send(403, "bad widget token")
-                WIDGET["seen"] = time.time()
+                if time.time() - WIDGET.get("off", 0) > 3:
+                    WIDGET["seen"] = time.time()
                 return self._json({"state": WIDGET["state"], "now": time.time() * 1000})
             if not self._user():
                 return self._send(401, "sign in required")
@@ -792,6 +793,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if cmd in WIDGET_CMDS:
                     with LOCK:
                         WIDGET["cmds"] = (WIDGET["cmds"] + [cmd])[-5:]
+                        if cmd == "bubbleoff":  # the clock is closing itself: report it off right away
+                            WIDGET["seen"], WIDGET["off"] = 0, time.time()
                 return self._json({"ok": True})
 
             user = self._user()
@@ -1296,7 +1299,7 @@ async function boot(){
 /* ---------- sync + schedule loop ---------- */
 function startLoops(){STATE.loops.forEach(clearInterval);STATE.loops=[setInterval(tick,(S.refresh_seconds||10)*1000)];
   /* 1-second clock from a Web Worker: keeps the timer, alerts and the desktop bubble live while the window is minimized */
-  try{if(STATE.wk)STATE.wk.terminate();STATE.wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),1000)'],{type:'text/javascript'})));STATE.wk.onmessage=()=>clock();}
+  try{if(STATE.wk)STATE.wk.terminate();STATE.wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),500)'],{type:'text/javascript'})));STATE.wk.onmessage=()=>clock();}
   catch(e){STATE.loops.push(setInterval(clock,1000));}
   tick();clock();}
 async function tick(){
@@ -1562,7 +1565,7 @@ function timerTick(){
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
-  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
+  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();try{if('Notification' in window&&Notification.permission==='granted')new Notification('⏳ 5 minutes left',{body:(T.label?T.label+' · ':'')+'wrap up, or add ⏩ +5 / +10 from the clock',tag:'dr-5min'});}catch(e){}toast('⏳ 5 min left in this session — tap ➕ on the timer to extend');refreshFocusViews();updFloat(true);}
   updFloat();updPip();pushTimerState();
 }
 /* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
@@ -1573,6 +1576,8 @@ function timerAction(a){const sw=T.mode==='stopwatch';
   else if(a==='resume'){if(T.running||T.waiting||!(timerActive()||swActive()))return;if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
   else if(a==='ext5')return extendTimer(5);
   else if(a==='ext10')return extendTimer(10);
+  else if(a==='bubbleoff'){try{localStorage.setItem('dr_bubble','0');}catch(e){}STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
+  else if(a==='focuspage'){try{window.focus();}catch(e){}if(STATE.view!=='focus')go('focus');return;}
   else if(a==='skip'){if(T.mode!=='timer'||!(T.phase==='break'||T.phase==='long'))return;T.session++;beginWork();}
   refreshFocusViews();updFloat(true);updPip(true);}
 let _pushBusy=false;
@@ -1580,7 +1585,7 @@ async function pushTimerState(){
   if(_pushBusy||!S)return;_pushBusy=true;
   const act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const st={mode:T.mode,phase:T.phase,running:!!T.running,waiting:!!T.waiting,active:act,label:T.label||'',session:T.session,sessions:C().sessions,
-    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work};
+    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work,key:(T.startDate||'')+' '+(T.startClock||'')+'/'+(T.ext||0)};
   try{const r=await fetch('/api/timerstate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:st})});
     if(r.ok){const j=await r.json();(j.cmds||[]).forEach(timerAction);}}catch(e){}
   _pushBusy=false;}

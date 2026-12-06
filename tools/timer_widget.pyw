@@ -69,6 +69,10 @@ KEY = "#010203"               # transparent colour for card/menu corners
 CARD_W, CARD_H = 300, 178
 C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
+BTN = {  # (fill, hover) per action
+    "start": ("#0a84ff", "#3d9bff"), "go": ("#0a84ff", "#3d9bff"), "resume": ("#0a84ff", "#3d9bff"),
+    "pause": ("#4a4880", "#5d5aa0"), "skip": ("#8452e6", "#9b6cf5"),
+    "ext5": ("#c97a0a", "#e08e16"), "ext10": ("#d3561b", "#ea6a2b"), "open": ("#178f80", "#1fae9b")}
 DOT = {"focus": "#7d7bff", "break": "#30d158", "last5": "#ff9f0a", "paused": "#9a9ab0", "none": "#7d7bff"}
 REST_ALPHA, HOVER_ALPHA = 235, 255
 MODE_FILE = os.path.join(APP_DIR, "config", "widget.mode")   # "time" (default) or "icon"
@@ -175,7 +179,7 @@ class Layered:
             res = self.show("n_none", 0.0, x, y, REST_ALPHA)
             err = ctypes.get_last_error()
             vis = bool(u.IsWindowVisible(self.hwnd))
-            log(f"start v3.3: ulw={res} err={err} visible={vis} frames={len(self.index)} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
+            log(f"start v3.4: ulw={res} err={err} visible={vis} frames={len(self.index)} pos=({x},{y}) screen={root.winfo_screenwidth()}x{root.winfo_screenheight()}")
             self.ok = res and vis
             if not self.ok:
                 u.SetWindowLongW(self.hwnd, -20, ex)
@@ -248,6 +252,7 @@ class Bubble:
         self.cv.bind("<Leave>", lambda e: setattr(self, "hover", False))
         self.cv.bind("<Button-3>", lambda e: self.toggle_menu())
         self.pill = None
+        self.shake_until, self.last_alert, self.alert_key = 0.0, 0.0, None
         try:
             with open(MODE_FILE, encoding="utf-8") as f:
                 self.mode = f.read().strip() or "time"
@@ -333,8 +338,25 @@ class Bubble:
             self.cur_off += (target - self.cur_off) * (0.18 if self.hover else 0.35)
             self.cur_alpha += ((HOVER_ALPHA if (self.hover or self.card) else REST_ALPHA) - self.cur_alpha) * 0.2
             rem, _, _, _ = self.numbers()
-            self.paint(("h_" if self.hover else "n_") + self.status(rem), self.cur_off)
+            st = self.status(rem)
+            self.alert_check(st)
+            dx = round(4 * math.sin(time.time() * 38)) if time.time() < self.shake_until else 0
+            self.paint(("h_" if self.hover else "n_") + st, self.cur_off, dx)
         self.root.after(30, self.animate)
+
+    def alert_check(self, st):
+        """Last 5 minutes of a focus session: beep + wiggle once, then a small wiggle every minute."""
+        key = (self.state.get("key") or "on") if st == "last5" else None
+        now = time.time()
+        if key and key != self.alert_key:
+            self.alert_key, self.last_alert, self.shake_until = key, now, now + 1.6
+            try:
+                import winsound
+                winsound.MessageBeep(0x40)  # MB_ICONASTERISK
+            except Exception:
+                pass
+        elif key and now - self.last_alert > 60:
+            self.last_alert, self.shake_until = now, now + 0.8
 
     def show_time(self):
         s = self.state
@@ -372,10 +394,10 @@ class Bubble:
         cv.create_oval(9, PILL_H / 2 - 3, 15, PILL_H / 2 + 3, fill=col, outline="")
         cv.create_text(PILL_W / 2 + 5, PILL_H / 2, text=mmss(rem) if rem is not None else "--:--", fill=C["fg"], font=self.f_pill)
 
-    def paint(self, art, off):
+    def paint(self, art, off, dx=0):
         self.sync_pill(off)  # small time caption under the icon while a session runs
         if self.layer.ok:
-            self.layer.show(art, off, self.bx, self.by, self.cur_alpha)
+            self.layer.show(art, off, self.bx + dx, self.by, self.cur_alpha)
             return
         self.root.geometry(f"+{int(self.bx)}+{int(self.by + round(off))}")
         if art != self.art:
@@ -420,10 +442,59 @@ class Bubble:
         self.close_menu()
         self.toggle_card()
 
+    # ---------- actions ----------
+    def hide(self):
+        """Same as 'Bubble: Off' in the app: tell the app, then close."""
+        self.send("bubbleoff", repoll=False)
+        self.root.after(150, self.root.destroy)
+
+    def open_app(self):
+        """Bring the Dream Routine window to the front (restore if minimised) and open the Focus page."""
+        self.send("focuspage", repoll=False)
+        if not ctypes or not hasattr(ctypes, "windll"):
+            return
+        try:
+            u = ctypes.windll.user32
+            found = []
+            proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            def each(hwnd, _):
+                n = u.GetWindowTextLengthW(hwnd)
+                if n and u.IsWindowVisible(hwnd):
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    u.GetWindowTextW(hwnd, buf, n + 1)
+                    if "Dream Routine" in buf.value and "Focus timer" not in buf.value:
+                        found.append(hwnd)
+                return True
+
+            u.EnumWindows(proto(each), 0)
+            if not found:
+                log("open app: no Dream Routine window found")
+            for hwnd in found[:1]:
+                if u.IsIconic(hwnd):
+                    u.ShowWindow(hwnd, 9)  # SW_RESTORE
+                u.keybd_event(0x12, 0, 0, 0)  # tap Alt so Windows allows the focus change
+                u.keybd_event(0x12, 0, 2, 0)
+                u.SetForegroundWindow(hwnd)
+        except Exception as e:
+            log(f"open app failed: {e}")
+
     # ---------- data ----------
-    def send(self, cmd):
+    def send(self, cmd, repoll=True):
         try:
             call("/api/widget/cmd", {"cmd": cmd})
+        except Exception:
+            pass
+        if repoll:  # pick up the result quickly instead of waiting for the next poll
+            for ms in (400, 800):
+                self.root.after(ms, self.poll_once)
+
+    def poll_once(self):
+        try:
+            r = call("/api/widget/state")
+            self.state, self.offset, self.ok = r.get("state") or {}, r.get("now", 0) - time.time() * 1000, True
+            if self.card:
+                self.draw_card()
         except Exception:
             pass
 
@@ -436,7 +507,7 @@ class Bubble:
                 log(f"cannot reach the app at {BASE}: {type(e).__name__}: {e}")
                 self._logged_fail = True
             self.ok = False
-        self.root.after(1000, self.poll)
+        self.root.after(700, self.poll)
 
     def place(self, win, w, h, below=False):
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
@@ -474,7 +545,7 @@ class Bubble:
         if s.get("waiting"):
             return [("▶  Start session", "go", True)]
         first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
-        return [first] + ([("+5", "ext5", False), ("+10", "ext10", False)] if timer else [])
+        return [first] + ([("⏩ +5", "ext5", False), ("⏩ +10", "ext10", False)] if timer else [])
 
     def card_motion(self, e):
         hit = None
@@ -492,6 +563,8 @@ class Bubble:
             if x0 <= e.x <= x1 and y0 <= e.y <= y1:
                 if cmd == "close":
                     return self.toggle_card()
+                if cmd == "open":
+                    return self.open_app()
                 self.send(cmd)
                 self.ccv.after(150, self.draw_card)
 
@@ -516,13 +589,17 @@ class Bubble:
         title = (s.get("label") or "Focus") if (self.ok and s) else "Dream Routine"
         cv.create_text(34, 24, text=title, anchor="w", fill=C["fg"], font=self.f_title)
         pill_w = self.f_small.measure(head) + 20
-        px1 = Wd - 44
+        px1 = Wd - 72
         rounded(cv, px1 - pill_w, 13, px1, 35, 11, fill=C["bg"], outline=col)
         cv.create_text(px1 - pill_w / 2, 24, text=head, fill=col, font=self.f_small)
         xh = self.btn_hover == "close"
         cv.create_oval(Wd - 37, 11, Wd - 13, 35, fill=C["ghost_h"] if xh else C["head"], outline="")
         cv.create_text(Wd - 25, 23, text="✕", fill=C["fg"] if xh else C["mut"], font=self.f_small)
         hits = [(Wd - 37, 11, Wd - 13, 35, "close")]
+        oh = self.btn_hover == "open"  # ↗ open the app on the Focus page
+        cv.create_oval(Wd - 65, 11, Wd - 41, 35, fill=BTN["open"][1] if oh else BTN["open"][0], outline="")
+        cv.create_text(Wd - 53, 23, text="↗", fill=C["fg"], font=self.f_btn)
+        hits.append((Wd - 65, 11, Wd - 41, 35, "open"))
         # time + status line
         cv.create_text(16, 76, text=mmss(rem) if rem is not None else "--:--", anchor="w", fill=C["fg"], font=self.f_time)
         cv.create_text(Wd - 18, 70, text=f"{round(prog * 100)}%" if prog > 0 else "", anchor="e", fill=C["mut"], font=self.f_state)
@@ -538,10 +615,11 @@ class Bubble:
         for text, cmd, primary in btns:
             bw = self.f_btn.measure(text) + 28
             hov = self.btn_hover == cmd
-            fill = (C["acc_h"] if hov else C["acc"]) if primary else (C["ghost_h"] if hov else C["ghost"])
+            base, hcol = BTN.get(cmd, ((C["acc"], C["acc_h"]) if primary else (C["ghost"], C["ghost_h"])))
+            fill = hcol if hov else base
             lift = 2 if hov else 0
             rounded(cv, x, y + 3, x + bw, y + 31, 12, fill=C["shadow"], outline="")
-            rounded(cv, x, y - lift, x + bw, y + 28 - lift, 12, fill=fill, outline="#6a66b8" if (hov and not primary) else "")
+            rounded(cv, x, y - lift, x + bw, y + 28 - lift, 12, fill=fill, outline="#ffffff" if hov else "")
             cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=C["fg"], font=self.f_btn)
             hits.append((x, y - 4, x + bw, y + 32, cmd))
             x += bw + 8
@@ -568,9 +646,9 @@ class Bubble:
                 items.append(("⏭", "Skip break", "skip"))
             elif s.get("active") and s.get("mode") == "timer":
                 items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10")]
-        items += [("▤", "Show details", "details"),
+        items += [("↗", "Open the Focus page", "open"), ("▤", "Show details", "details"),
                   ("◷", "Hide the time under the clock" if self.mode == "time" else "Show the time under the clock", "mode"),
-                  ("—", "", None), ("✕", "Hide the clock", "hide")]
+                  ("—", "", None), ("✕", "Turn the bubble off", "hide")]
         return items
 
     def toggle_menu(self):
@@ -620,7 +698,9 @@ class Bubble:
             if cmd and y0 <= e.y < y1:
                 self.close_menu()
                 if cmd == "hide":
-                    return self.root.destroy()
+                    return self.hide()
+                if cmd == "open":
+                    return self.open_app()
                 if cmd == "details":
                     return None if self.card else self.toggle_card()
                 if cmd == "mode":
