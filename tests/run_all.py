@@ -564,8 +564,8 @@ def idle(S):
 
 
 def launcher(S):
-    src = open(os.path.join(TAPP, "Dream Routine.pyw"), encoding="utf-8").read()
-    g = {"__file__": os.path.join(TAPP, "Dream Routine.pyw"), "__name__": "launcher_t"}
+    src = open(os.path.join(TAPP, "tools", "launcher.pyw"), encoding="utf-8").read()
+    g = {"__file__": os.path.join(TAPP, "tools", "launcher.pyw"), "__name__": "launcher_t"}
     exec(compile(src, "launcher", "exec"), g)
     g["PORT"] = PORT
     v = g["version"]()

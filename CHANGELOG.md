@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.0.1 — 2026-12-07
+- fix: Windows search showed "Dream Routine.pyw" (a Python file with the Python icon) — the launcher moved to `tools/launcher.pyw`, so search finds only the app shortcut
+- fix: shortcut icon is copied to `%LOCALAPPDATA%\DreamRoutine\dream.ico` (OneDrive files can be cloud-only → Windows fell back to the Python icon); shortcuts are rebuilt once (v2)
+- the old `Dream Routine.pyw` is a one-time bridge: it runs the new launcher, then deletes itself
+
 ## v4.0.0 — 2026-12-07 (a real app)
 - feat: 🌙 `Dream Routine.pyw` launcher — no black server window, no .bat: starts the server hidden, shows a small "Starting…" card, opens the app window only when the server answers (fixes "localhost refused to connect" on start), pushes to GitHub silently
 - feat: 🖼️ app icon (moon + focus ring) — `assets/dream.ico` / `icon-256.png`; used for the window/taskbar (favicon + web manifest) and the shortcuts

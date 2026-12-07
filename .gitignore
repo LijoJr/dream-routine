@@ -21,6 +21,6 @@ __pycache__/
 *.log
 tools/push-log.txt
 config/webauthn.json
-config/.shortcuts-v1
+config/.shortcuts-v*
 config/.handoff.json
 config/server.log
