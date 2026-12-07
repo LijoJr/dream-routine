@@ -44,7 +44,7 @@ DEFAULT_SETTINGS = {
     "refresh_seconds": 10,
     "notifications": True,
     "targets": {"weekday": 1.5, "sat": 3, "sun": 2},
-    "timer": {"work": 45, "sessions": 5, "break": 5, "long_every": 3, "long_break": 30,
+    "timer": {"work": 45, "sessions": 5, "break": 5, "long_every": 3, "long_break": 30, "revision": 0,
               "labels": ["Study", "DSA", "Reading"], "sound": True},
     "milestones": [
         {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
@@ -501,7 +501,7 @@ def clean_timer(t):
     labels = [str(x).strip()[:24] for x in t.get("labels", d["labels"]) if str(x).strip()][:12]
     return {"work": rng("work", 1, 180), "sessions": rng("sessions", 1, 12), "break": rng("break", 0, 60),
             "long_every": rng("long_every", 1, 12), "long_break": rng("long_break", 0, 90),
-            "labels": labels or list(d["labels"]), "sound": bool(t.get("sound", True))}
+            "revision": rng("revision", 0, 30), "labels": labels or list(d["labels"]), "sound": bool(t.get("sound", True))}
 
 
 def clean_settings(b):
@@ -1900,7 +1900,8 @@ const remaining=()=>T.running?Math.max(0,(T.endAt-Date.now())/1000):T.left;
 const swElapsed=()=>T.swAcc+(T.running&&T.mode==='stopwatch'?(Date.now()-T.swStart)/1000:0);
 const swActive=()=>T.mode==='stopwatch'&&(T.running||T.swAcc>0);
 const timerActive=()=>T.mode==='timer'&&T.phase!=='idle';
-const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:C().work+(T.ext||0))*60;
+const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:T.phase==='rev'?(C().revision||5):C().work+(T.ext||0))*60;
+const phaseName=()=>T.phase==='work'?`Session ${T.session} of ${C().sessions}`:T.phase==='rev'?'📝 Revision':T.phase==='long'?'Long break':'Short break';
 /* extend the running/paused work session (Dec 1, his ask) */
 function extendTimer(min){if(T.mode!=='timer'||T.phase!=='work'||T.waiting)return;T.ext=(T.ext||0)+min;T.left+=min*60;if(T.running)T.endAt+=min*60000;T.warned5=false;tsave();toast(`⏱️ +${min} min added to this session`);refreshFocusViews();updFloat(true);}
 const displayTime=()=>T.mode==='stopwatch'?mmss(swElapsed()):mmss(T.phase==='idle'?C().work*60:remaining());
@@ -1933,29 +1934,47 @@ async function recordSession(minutes,mode){
 /* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
 function beginWork(hold){if(!hold)clearPhaseAlerts();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned5=false;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
 function beginBreak(long,hold){const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
-function startWaiting(){clearPhaseAlerts();if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
-const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='long'?'▶ Start long break':'▶ Start break';
+function startWaiting(){clearPhaseAlerts();if(T.phase==='rev')T.revStart=hhmm(new Date());if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='rev'?'▶ Start revision':T.phase==='long'?'▶ Start long break':'▶ Start break';
 function resetTimer(keepMode){const mode=T.mode;Object.assign(T,{phase:'idle',running:false,waiting:false,endAt:0,left:0,session:1,distractions:0,swStart:0,swAcc:0,startClock:'',startDate:''});if(keepMode)T.mode=mode;tsave();document.title='Dream Routine';}
 async function phaseDone(){
   if(_phaseBusy)return;_phaseBusy=true;
   try{try{Object.assign(T,JSON.parse(localStorage.getItem('dr_timer')||'{}'));}catch(e){}
     if(!(timerActive()&&T.running&&!T.waiting&&Date.now()>=T.endAt))return;  /* already moved on (other window / bubble) */
-    clearPhaseAlerts();const c=C();
-    if(T.phase==='work'){
-      await recordSession(c.work+(T.ext||0),'timer');T.ext=0;beep();
-      const go=()=>{startWaiting();refreshFocusViews();};
-      if(T.session>=c.sessions){notify(`All ${c.sessions} sessions done — ${fmtMin(c.work*c.sessions)} focused 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);}
-      else{const long=T.session%c.long_every===0;beginBreak(long,true);
-        notify((long?`Session ${T.session} done. Long break (${c.long_break} min) is ready.`:`Session ${T.session} done. ${c.break} min break is ready.`)+tipSuffix(/habit|money/i),{title:'Session over',icon:'✅',phase:true,action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
-    }else{beep();T.session++;beginWork(true);
-      notify(`Session ${T.session} of ${c.sessions} is ready when you are.`+tipSuffix(/study/i),{title:'Break over',icon:'⏰',phase:true,action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});}
+    await completePhase(false);
   }finally{_phaseBusy=false;}
   refreshFocusViews();
 }
+/* ⏭ finish a focus session early (work's done) or skip a revision — same path as the timer running out */
+async function finishEarly(){
+  if(_phaseBusy||T.mode!=='timer'||T.waiting||!(T.phase==='work'||T.phase==='rev'))return;_phaseBusy=true;
+  try{await completePhase(true);}finally{_phaseBusy=false;}refreshFocusViews();}
+async function completePhase(early){
+  clearPhaseAlerts();const c=C();
+  const spent=Math.max(0,phaseLen()-Math.max(0,remaining()))/60;
+  if(T.phase==='work'){
+    await recordSession(spent,'timer');T.ext=0;beep();
+    if((c.revision||0)>0){T.phase='rev';T.left=c.revision*60;T.endAt=Date.now()+T.left*1000;T.running=false;T.waiting=true;tsave();
+      notify(`Session ${T.session} ${early?'finished early':'done'} (${Math.round(spent)} min). Revision: ${c.revision} min — say or write what you just learned, without looking.`,
+        {title:'📝 Revision',icon:'📝',phase:true,action:{label:'▶ Start revision',fn:()=>{startWaiting();refreshFocusViews();}}});return;}
+    return afterWork(c,`Session ${T.session} ${early?'finished early':'done'}.`);}
+  if(T.phase==='rev'){
+    if(spent>=1){const keep={start:T.startClock,note:T.note};T.startClock=T.revStart||hhmm(new Date());T.note='📝 revision';
+      await recordSession(spent,'timer');T.startClock=keep.start;T.note=keep.note;}
+    beep();return afterWork(c,early?'Revision skipped.':'Revision done.');}
+  beep();T.session++;beginWork(true);
+  notify(`Session ${T.session} of ${c.sessions} is ready when you are.`+tipSuffix(/study/i),{title:'Break over',icon:'⏰',phase:true,action:{label:`▶ Start session ${T.session}`,fn:()=>{startWaiting();refreshFocusViews();}}});
+}
+function afterWork(c,lead){
+  const go=()=>{startWaiting();refreshFocusViews();};
+  if(T.session>=c.sessions){notify(`${lead} All ${c.sessions} sessions done 🎉`,{title:'All sessions done',icon:'🏆'});confetti();resetTimer(true);return;}
+  const long=T.session%c.long_every===0;beginBreak(long,true);
+  notify(`${lead} `+(long?`Long break (${c.long_break} min) is ready.`:`${c.break} min break is ready.`)+tipSuffix(/habit|money/i),
+    {title:'Session over',icon:'✅',phase:true,action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
 function timerTick(){
   if(timerActive()&&T.running&&Date.now()>=T.endAt)phaseDone();
   const t=displayTime(),act=timerActive()||swActive();
-  document.title=act?`${t} · ${T.phase==='break'||T.phase==='long'?'Break':'Focus'} · Dream Routine`:'Dream Routine';
+  document.title=act?`${t} · ${T.phase==='break'||T.phase==='long'?'Break':T.phase==='rev'?'Revision':'Focus'} · Dream Routine`:'Dream Routine';
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
@@ -1975,7 +1994,7 @@ function timerAction(a){const sw=T.mode==='stopwatch';
   else if(a==='distract')return distracted();
   else if(a==='bubbleoff'){try{localStorage.setItem('dr_bubble','0');}catch(e){}STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
   else if(a==='focuspage'){try{window.focus();}catch(e){}if(STATE.view!=='focus')go('focus');return;}
-  else if(a==='skip'){if(T.mode!=='timer'||!(T.phase==='break'||T.phase==='long'))return;T.session++;beginWork();}
+  else if(a==='skip'){if(T.mode!=='timer')return;if(T.phase==='work'||T.phase==='rev')return finishEarly();if(!(T.phase==='break'||T.phase==='long'))return;T.session++;beginWork();}
   if(['start','go','skip','resume'].includes(a))clearPhaseAlerts();
   refreshFocusViews();updFloat(true);updPip(true);}
 let _pushBusy=false;
@@ -2072,10 +2091,10 @@ function updFloat(force){
   const key=[T.mode,T.phase,T.running,T.waiting,act,last5,T.label,fmin].join('|');f.classList.toggle('mini',fmin);
   f.classList.toggle('brk',T.phase==='break'||T.phase==='long');f.classList.toggle('run',!!T.running);f.classList.toggle('last5',last5);
   if(key===_floatKey&&!force)return;_floatKey=key;
-  const lbl=!act?'Ready to focus':sw?'Stopwatch':T.phase==='work'?`Session ${T.session}/${C().sessions}`:'Break';
+  const lbl=!act?'Ready to focus':sw?'Stopwatch':T.phase==='work'?`Session ${T.session}/${C().sessions}`:T.phase==='rev'?'📝 Revision':'Break';
   let btns='';
   if(!act)btns=`<button data-f="start" title="Start a focus session">▶</button>`;
-  else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':'☕ Break'}</button>`;
+  else if(T.waiting)btns=`<button data-f="go">${T.phase==='work'?'▶ Start':T.phase==='rev'?'📝 Revise':'☕ Break'}</button>`;
   else btns=(T.running?`<button data-f="pause" title="Pause">⏸</button>`:`<button data-f="resume" title="Resume">▶</button>`)+(work?`<button data-f="ext5" class="${last5?'hot':''}" title="Add 5 min">+5</button>`:'');
   btns+=`<button data-f="pop" class="ghost ${STATE.bubbleOn?'bubon':''}" title="Desktop bubble is ${STATE.bubbleOn?'ON — click to turn it off':'OFF — click to turn it on'}">🫧</button><button data-f="min" class="ghost" title="Shrink to a bubble">➖</button>`;
   if(fmin){f.innerHTML=`<div class="tf-bubble" data-f="expand" title="Tap to open the timer · drag to move"><span class="tf-bemo">${T.phase==='break'||T.phase==='long'?'☕':T.running?'⏱️':'⏸'}</span><span class="tf-bt" data-tt>${displayTime()}</span></div>`;
@@ -2098,7 +2117,7 @@ function renderMini(){
   const el=$('#focusmini');if(!el)return;const sw=T.mode==='stopwatch',act=timerActive()||swActive();
   el.innerHTML=`<div class="row between" style="margin-top:0"><h3 style="margin:0">Focus</h3><button class="ghost" id="openf">Open timer →</button></div>
    <div class="timer ${T.running?'running':''}" data-tt>${displayTime()}</div>
-   <div class="lbl center">${act?(sw?'Stopwatch':T.phase==='work'?`Session ${T.session} of ${C().sessions}`:'Break')+(T.label?' · '+esc(T.label):'')+(T.running?'':T.waiting?' · waiting for you':' · paused'):`${C().work} min × ${C().sessions} sessions ready`}</div>
+   <div class="lbl center">${act?(sw?'Stopwatch':T.phase==='work'?`Session ${T.session} of ${C().sessions}`:T.phase==='rev'?'📝 Revision':'Break')+(T.label?' · '+esc(T.label):'')+(T.running?'':T.waiting?' · waiting for you':' · paused'):`${C().work} min × ${C().sessions} sessions ready`}</div>
    <div class="row center"><button id="miniBtn">${!act?'▶ Start':T.running?'⏸ Pause':T.waiting?waitLabel():'▶ Resume'}</button></div>`;
   $('#openf').onclick=()=>go('focus');
   $('#miniBtn').onclick=()=>{
@@ -2114,12 +2133,12 @@ async function vFocus(m){
   const circ=2*Math.PI*136,longs=Math.floor((c.sessions-1)/c.long_every);
   const totalPlan=c.work*c.sessions+c.break*(c.sessions-1-longs)+c.long_break*longs;
   const finish=hhmm(new Date(Date.now()+totalPlan*60000));
-  const phaseTxt=sw?(T.running?'Stopwatch running':swActive()?'Paused':'Stopwatch'):!act?'Ready to focus':(T.phase==='work'?`Session ${T.session} of ${c.sessions}`:T.phase==='long'?'Long break':'Short break')+(T.running?'':T.waiting?' · waiting for you':' · paused');
+  const phaseTxt=sw?(T.running?'Stopwatch running':swActive()?'Paused':'Stopwatch'):!act?'Ready to focus':phaseName()+(T.running?'':T.waiting?' · waiting for you':' · paused');
   const labels=[...new Set([...c.labels,...(T.label&&!c.labels.includes(T.label)?[T.label]:[])])];
   const step=(k,label,unit)=>`<div class="stepper"><span>${label}</span><div class="stepctl"><button class="ghost" data-step="${k}" data-d="-1">−</button><input class="stepin" type="number" data-in="${k}" value="${c[k]}"><button class="ghost" data-step="${k}" data-d="1">＋</button></div><span class="lbl">${unit}</span></div>`;
   let ctrls='';
   if(!sw){if(!act)ctrls='<button id="tStart">▶ Start</button>';
-    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase==='work'&&!T.waiting?`<button class="ghost ${remaining()<=300?'hotext':''}" id="tExt5">➕ 5 min</button><button class="ghost ${remaining()<=300?'hotext':''}" id="tExt10">➕ 10 min</button>`:'')+(T.phase!=='work'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
+    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase==='work'&&!T.waiting?`<button class="ghost ${remaining()<=300?'hotext':''}" id="tExt5">➕ 5 min</button><button class="ghost ${remaining()<=300?'hotext':''}" id="tExt10">➕ 10 min</button>`:'')+(T.phase==='work'&&!T.waiting?'<button class="ghost" id="tDone" title="Work done? End this session now and move on">⏭ Finish early</button>':'')+(T.phase==='rev'&&!T.waiting?'<button class="ghost" id="tDone">⏭ Skip revision</button>':'')+(T.phase==='break'||T.phase==='long'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
   else{if(!swActive())ctrls='<button id="sStart">▶ Start</button>';
     else ctrls=(T.running?'<button id="sPause">⏸ Pause</button>':'<button id="sResume">▶ Resume</button>')+'<button class="ok" id="sStop">■ Stop &amp; save</button>'+(!T.running?'<button class="ghost" id="sDiscard">✕ Discard</button>':'');}
   const showHit=(T.phase==='work'&&!sw)||(sw&&T.running);
@@ -2136,11 +2155,11 @@ async function vFocus(m){
    <div class="row center">${ctrls}<button class="ghost ${STATE.bubbleOn?'bubon':''}" id="tPop" title="Borderless always-on-top timer that floats over every app — click to turn on/off">${bubbleLabel()}</button></div>
    ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
-    <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}</div>`:''}
+    <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}${step('revision','📝 Revision after each session','minutes · 0 = off')}</div>`:''}
    <div class="glass card" style="max-width:640px;margin:16px auto"><div class="row between" style="margin-top:0"><h3 style="margin:0">Today's sessions</h3><span class="lbl">${ss.length} · ${fmtMin(doneMin)}</span></div>
     ${ss.slice().reverse().map(x=>`<div class="srow"><b>${x.start}</b><span>${x.label?`<span class="tag2">${esc(x.label)}</span> `:''}${esc(x.note)}</span><span>${x.minutes} min</span><span class="lbl">${x.distractions} distr.</span></div>`).join('')||'<div class="lbl">No sessions yet today — start one.</div>'}</div></div>`;
   timerTick();
-  const LIM={work:[1,180,5],sessions:[1,12,1],break:[0,60,1],long_every:[1,12,1],long_break:[0,90,5]};
+  const LIM={work:[1,180,5],sessions:[1,12,1],break:[0,60,1],long_every:[1,12,1],long_break:[0,90,5],revision:[0,30,1]};if(c.revision==null)c.revision=0;
   m.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{const k=b.dataset.step,[lo,hi,st]=LIM[k];c[k]=Math.max(lo,Math.min(hi,c[k]+(+b.dataset.d)*st));vFocus(m);
     clearTimeout(_saveT);_saveT=setTimeout(async()=>{try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}},400);});
   /* typed values (Dec 1, his ask): type a number, Enter or click away to apply */
@@ -2165,6 +2184,7 @@ async function vFocus(m){
   on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>toggleBubble());
   on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
+  on('tDone',async()=>{await finishEarly();vFocus(m);});
   on('tCancel',async()=>{if(T.phase==='work'){const done=(phaseLen()-remaining())/60;if(done>=1&&confirm(`Save the ${Math.round(done)} min you already focused?`))await recordSession(done,'timer');}resetTimer(true);vFocus(m);});
   on('sStart',()=>{const n=new Date();T.mode='stopwatch';T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;T.swAcc=0;T.swStart=Date.now();T.running=true;T.label=pickLabel();T.note=note.value;tsave();vFocus(m);});
   on('sPause',()=>{T.swAcc=swElapsed();T.running=false;tsave();vFocus(m);});

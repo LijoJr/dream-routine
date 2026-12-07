@@ -66,7 +66,7 @@ TOKEN_FILE = os.path.join(APP_DIR, "config", "widget.token")
 POS_FILE = os.path.join(APP_DIR, "config", "widget.pos")
 W, H = 84, 100                # icon window (matches frames.bin)
 KEY = "#010203"               # transparent colour for card/menu corners
-CARD_W, CARD_H = 300, 178
+CARD_W, CARD_H = 370, 178
 C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
 # button styles: (gradient top, gradient bottom, border, text) — normal and hover
@@ -390,7 +390,7 @@ class Bubble:
         if not s.get("active"):
             return total, 0, "Ready", "Start when you are"
         rem = max(0, (s.get("endAt", 0) - now) / 1000) if s.get("running") else s.get("left", 0)
-        head = ("Long break" if s.get("phase") == "long" else "Break") if self.is_break() else "Focus"
+        head = ("Long break" if s.get("phase") == "long" else "Break") if self.is_break() else ("Revision" if s.get("phase") == "rev" else "Focus")
         sub = f"Session {s.get('session', 1)} of {s.get('sessions', 1)}"
         sub += " · waiting for you" if s.get("waiting") else ("" if s.get("running") else " · paused")
         return rem, 1 - rem / total, head, sub
@@ -517,7 +517,7 @@ class Bubble:
         """Render every button image in the background (one per 40 ms) so the card opens instantly."""
         if todo is None:
             labels = [("▶  Start focus", "start"), ("☕  Start break", "go"), ("⏭  Skip break", "skip"), ("▶  Start session", "go"),
-                      ("⏸  Pause", "pause"), ("▶  Resume", "resume"), ("+5 min", "ext5"), ("+10 min", "ext10")]
+                      ("⏸  Pause", "pause"), ("▶  Resume", "resume"), ("+5 min", "ext5"), ("+10 min", "ext10"), ("⏭  Done", "skip"), ("📝  Start revision", "go"), ("⏭  Skip revision", "skip"), ("⏭  Skip", "skip")]
             todo = [(t, c, h) for t, c in labels for h in (0, 1)]
         if not todo or not hasattr(self, "f_btn"):
             return
@@ -633,10 +633,15 @@ class Bubble:
                 return [("☕  Start break", "go", True), ("⏭  Skip break", "skip", False)]
             first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
             return [first, ("⏭  Skip break", "skip", False)]
+        if s.get("phase") == "rev":
+            if s.get("waiting"):
+                return [("📝  Start revision", "go", True), ("⏭  Skip", "skip", False)]
+            first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
+            return [first, ("⏭  Skip revision", "skip", False)]
         if s.get("waiting"):
             return [("▶  Start session", "go", True)]
         first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
-        return [first] + ([("+5 min", "ext5", False), ("+10 min", "ext10", False)] if timer else [])
+        return [first] + ([("+5 min", "ext5", False), ("+10 min", "ext10", False), ("⏭  Done", "skip", False)] if timer else [])
 
     def card_motion(self, e):
         hit = None
@@ -736,7 +741,9 @@ class Bubble:
             if self.is_break():
                 items.append(("⏭", "Skip break", "skip"))
             elif s.get("active") and s.get("mode") == "timer":
-                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10"), ("💥", "I got distracted", "distract")]
+                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10"),
+                          ("⏭", "Finish early → next step", "skip") if s.get("phase") in ("work", "rev") else ("⏭", "Skip", "skip"),
+                          ("💥", "I got distracted", "distract")]
         items += [("↗", "Open the Focus page", "open"), ("▤", "Show details", "details"),
                   ("◷", "Hide the time under the clock" if self.mode == "time" else "Show the time under the clock", "mode"),
                   ("—", "", None), ("✕", "Turn the bubble off", "hide")]
