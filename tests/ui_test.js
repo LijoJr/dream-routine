@@ -97,6 +97,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("📝 skipping the revision (bubble ⏭) goes to the break", ev("(T.phase==='break'||T.phase==='long')&&T.waiting"), ev("T.phase"));
   ev("S.timer.revision=0;resetTimer(true);beginWork(false);tsave();timerAction('skip');"); await sleep(300);
   check("bubble ⏭ during focus = finish early (not ignored)", ev("T.phase!=='work'"), ev("T.phase"));
+  // 9. ✅ agenda: ticking a step saves it; remark saves; count updates
+  ev("go('today')"); await sleep(1500);
+  const row = w.document.querySelector(".agrow[data-key]");
+  if (row) {
+    const boxes = row.querySelectorAll(".agstep input");
+    boxes[1].checked = true; boxes[1].dispatchEvent(new w.Event("change")); await sleep(500);
+    check("✅ ticking a step updates the count", row.querySelector(".agcount").textContent.includes("/") && row.querySelector(".agstep.ticked") !== null, row.querySelector(".agcount").textContent);
+    const ta = row.querySelector(".agnote"); ta.value = "ran out of time"; ta.dispatchEvent(new w.Event("blur")); await sleep(500);
+    const a2 = await (await fetch(base + "/api/agenda?date=" + ev("ld(new Date())"), { headers: { Cookie: cookie } })).json();
+    const r2 = a2.rows.find(x => x.key === row.dataset.key) || {};
+    check("✅ tick + remark saved on the server", (r2.done || []).includes(1) && r2.remark === "ran out of time", JSON.stringify(r2));
+    row.querySelector(".agall").click(); await sleep(800);
+    check("✅ Mark all done ticks every step", [...row.querySelectorAll(".agstep input")].every(b => b.checked) && row.classList.contains("agdone"));
+  } else check("agenda rows render on Today", false, "no .agrow");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

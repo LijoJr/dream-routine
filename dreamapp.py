@@ -156,12 +156,21 @@ def today_agenda(date_str=None):
         g = lambda *names: next((cells[i] for i, x in enumerate(h) if any(n in x for n in names) and i < len(cells)), "")
         return {"p": g("p"), "time": g("time", "when"), "plan": g("plan", "task", "block"), "how": g("how", "detail")}
 
+    checks = ag_load().get(d.isoformat(), {})
+
+    def tick(rows):
+        for r in rows:
+            r["key"] = ag_key(r["plan"] + "|" + r["time"])
+            c = checks.get(r["key"], {})
+            r["done"], r["remark"] = c.get("done", []), c.get("remark", "")
+        return rows
+
     for i, ln in enumerate(lines):
         if ln.startswith("#") and "plan" in ln.lower() and day_re.search(ln):
             h, rows = _md_table_rows(lines, i + 1)
             if rows:
                 return {"date": d.isoformat(), "source": "nudge", "title": ln.lstrip("# ").strip(),
-                        "rows": [pack(h, r) for r in rows]}
+                        "rows": tick([pack(h, r) for r in rows])}
     out = []
     weekend = d.weekday() >= 5
     for i, ln in enumerate(lines):
@@ -176,7 +185,51 @@ def today_agenda(date_str=None):
                 hit = hit or "daily" in t or (not weekend and "weekday" in t) or (weekend and "weekend" in t)
                 if hit:
                     out.append(row)
-    return {"date": d.isoformat(), "source": "week", "rows": out}
+    return {"date": d.isoformat(), "source": "week", "rows": tick(out)}
+
+
+# ✅ agenda ticks + remarks (his ask, Dec 7): data/agenda-checks.json = {date: {rowKey: {plan, done:[step idx], remark, at}}}
+AG_REL = A("data/agenda-checks.json")
+
+
+def ag_key(plan):
+    return hashlib.sha1(str(plan).strip().encode("utf-8")).hexdigest()[:8]
+
+
+def ag_load():
+    try:
+        v = json.loads(read(AG_REL, "{}") or "{}")
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
+def ag_update(b):
+    date = str(b.get("date", ""))
+    datetime.date.fromisoformat(date)
+    key = str(b.get("key", ""))
+    if not re.match(r"^[0-9a-f]{8}$", key):
+        raise ValueError("bad row key")
+    d = ag_load()
+    day = d.setdefault(date, {})
+    row = day.setdefault(key, {"plan": "", "done": [], "remark": ""})
+    row["plan"] = str(b.get("plan", row.get("plan", "")))[:300]
+    if "steps" in b:
+        row["steps"] = max(0, min(60, int(b["steps"])))
+    if "step" in b:
+        step, done = int(b["step"]), bool(b.get("done"))
+        if not 0 <= step < 60:
+            raise ValueError("bad step")
+        cur = set(row.get("done", []))
+        (cur.add if done else cur.discard)(step)
+        row["done"] = sorted(cur)
+    if "remark" in b:
+        row["remark"] = str(b["remark"]).strip()[:500]
+    row["at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    for old in sorted(d)[:-120]:  # keep ~4 months
+        d.pop(old, None)
+    write(AG_REL, json.dumps(d, indent=1, ensure_ascii=False))
+    return row
 
 
 def parse_tips():
@@ -214,7 +267,7 @@ FAILS = []
 LOCK = threading.Lock()
 FILE_LOCK = threading.RLock()
 MUTATING = {"/api/settings", "/api/timer", "/api/sessions", "/api/save", "/api/card", "/api/quiz-result", "/api/log",
-            "/api/inbox", "/api/focus", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
+            "/api/inbox", "/api/focus", "/api/agenda/check", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
 
 
 def auth_exists():
@@ -975,7 +1028,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     WIDGET["seen"] = time.time()
                 with LOCK:
                     show, WIDGET["show"] = WIDGET.get("show", False), False
-                return self._json({"state": WIDGET["state"], "now": time.time() * 1000, "show": show})
+                return self._json({"state": WIDGET["state"], "now": time.time() * 1000, "show": show,
+                                   "browser_age": round(time.time() - ACTIVITY["t"], 1)})
             if not self._user():
                 return self._send(401, "sign in required")
             if p == "/api/settings":
@@ -1179,6 +1233,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(400, str(e))
                 write(A("config/settings.json"), json.dumps(st, indent=2, ensure_ascii=False))
                 return self._json(st["timer"])
+            if p == "/api/agenda/check":
+                try:
+                    return self._json(ag_update(b))
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
             if p == "/api/sessions":
                 try:
                     sessions_op(b)
@@ -1407,7 +1466,7 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .agrow>summary::-webkit-details-marker{display:none}.agrow>summary:hover{background:var(--hl)}
 .pbadge{font-size:11.5px;font-weight:800;text-align:center;padding:3px 0;border-radius:8px;background:var(--card2)}
 .pbadge.p1{background:rgba(255,69,58,.2);color:#ff6961}.pbadge.p2{background:rgba(48,209,88,.18);color:#30d158}.pbadge.p3{background:rgba(10,132,255,.2);color:#64a8ff}
-.agrow>summary{grid-template-columns:70px 230px 1fr}
+.agrow>summary{grid-template-columns:70px 230px 1fr auto auto}
 .agtime{font-size:12.5px;color:var(--text);background:var(--card2);padding:4px 10px;border-radius:20px;justify-self:start}
 .agplan{font-size:15px;font-weight:700;line-height:1.4}
 .agplan strong{color:var(--acc)}
@@ -1420,6 +1479,16 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .hc-time{background:rgba(10,132,255,.22);color:#64a8ff}.hc-dur{background:rgba(255,159,10,.2);color:#ffb340}
 .hc-speed{background:rgba(191,90,242,.22);color:#d18cff}.hc-log{background:rgba(48,209,88,.18);color:#30d158}
 .hc-log code{background:transparent;color:inherit}
+.agstep{display:flex;gap:10px;align-items:flex-start}.agtxt{flex:1}
+.agck{position:relative;flex:none;cursor:pointer;margin-top:1px}.agck input{position:absolute;opacity:0;width:0;height:0}
+.agbox{display:grid;place-items:center;width:20px;height:20px;border-radius:6px;border:2px solid var(--line2);background:var(--field);transition:all .15s}
+.agck:hover .agbox{border-color:var(--acc)}.agck input:checked+.agbox{background:var(--ok);border-color:var(--ok)}.agck input:checked+.agbox::after{content:'✓';color:#fff;font-weight:800;font-size:13px}
+.agstep.ticked .agtxt{opacity:.5;text-decoration:line-through;text-decoration-color:rgba(48,209,88,.7)}
+.agcount{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--card2);white-space:nowrap}.agcount.ok{background:rgba(48,209,88,.18);color:#30d158}.agcount.part{background:rgba(255,214,10,.16);color:#ffd60a}
+.agrm{font-size:13px}.agrow.agdone>summary .agplan{opacity:.6}
+.agfoot{display:flex;gap:10px;align-items:flex-start;margin:6px 0 10px 50px}.agfoot .agall{flex:none;padding:7px 12px;font-size:12.5px}
+.agnote{flex:1;min-height:34px;resize:none;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;background:var(--field);color:var(--text);border:1px solid var(--line2)}
+.agnote:focus{outline:none;border-color:var(--acc)}
 .agrow.p1{border-left:4px solid #ff453a;padding-left:4px;background:linear-gradient(90deg,rgba(255,69,58,.08),transparent 40%)}
 .agrow.p2{border-left:4px solid #30d158;padding-left:4px}.agrow.p3{border-left:4px solid #0a84ff;padding-left:4px}
 .tipcard{width:520px;text-align:left}.tipcard .popicon,.tipcard .poptitle{text-align:center}
@@ -1588,6 +1657,22 @@ function applyTheme(s){s=s||S;const th=s.theme==='system'?(matchMedia('(prefers-
 try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
 
+/* ---------- ✅ agenda ticks + remarks (saved to data/agenda-checks.json; Claude reads them in the nudge) ---------- */
+function wireAgenda(ag){
+  document.querySelectorAll('.agrow[data-key]').forEach(el=>{const r=(ag.rows||[]).find(x=>x.key===el.dataset.key);if(!r)return;const n=+el.dataset.n,date=ag.date;
+    const boxes=[...el.querySelectorAll('.agstep input')],t=el.querySelector('.agnote');
+    const send=b=>api('/api/agenda/check',Object.assign({date,key:r.key,plan:r.plan,steps:n},b));
+    const paint=()=>{const dn=boxes.filter(b=>b.checked).length;el.querySelectorAll('.agstep').forEach((li,i)=>li.classList.toggle('ticked',!!(boxes[i]&&boxes[i].checked)));
+      const c=el.querySelector('.agcount');c.className='agcount '+(dn>=n?'ok':dn?'part':'');c.textContent=(dn>=n?'✅':dn?'🟡':'⬜')+' '+dn+'/'+n;
+      el.classList.toggle('agdone',dn>=n);el.querySelector('.agall').textContent=dn>=n?'↩️ Untick all':'✅ Mark all done';};
+    boxes.forEach((b,i)=>{b.checked=(r.done||[]).includes(i);b.onchange=async()=>{paint();try{await send({step:i,done:b.checked});if(boxes.every(x=>x.checked))toast('✅ Block done — nice work');}catch(e){toast(e.message,'err');}};});
+    el.querySelector('.agall').onclick=async e=>{e.preventDefault();const to=!boxes.every(x=>x.checked);
+      for(let i=0;i<boxes.length;i++)if(boxes[i].checked!==to){boxes[i].checked=to;try{await send({step:i,done:to});}catch(err){}}paint();if(to)toast('✅ Block done — nice work');};
+    const save=async()=>{try{await send({remark:t.value});}catch(e){toast(e.message,'err');}};
+    const grow=()=>{t.style.height='auto';t.style.height=Math.min(160,t.scrollHeight)+'px';};
+    t.onfocus=()=>{STATE.editing=true;};t.oninput=()=>{grow();clearTimeout(t._s);t._s=setTimeout(save,800);};
+    t.onblur=()=>{STATE.editing=false;clearTimeout(t._s);save();};grow();paint();});}
+
 /* ---------- 🔄 restart / update ---------- */
 function updateBanner(){if($('#updbar'))return;const d=document.createElement('div');d.id='updbar';d.className='updbar glass';
   d.innerHTML='<span>🆕 A new version of the app is ready</span><button id="updgo">🔄 Restart now</button><button class="ghost" id="updx">Later</button>';
@@ -1664,7 +1749,7 @@ function showAuth(mode,fp){window._fpSet=!!fp;
   const tick=()=>{const d=new Date(),t=$('#lktime'),dt=$('#lkdate');if(!t)return;
     t.textContent=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true}).replace(/\s?[AP]M/i,'');
     dt.textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});};
-  tick();STATE.loops.push(setInterval(tick,1000));STATE.loops.push(setInterval(()=>fetch('/api/ping').catch(()=>{}),60000));
+  tick();STATE.loops.push(setInterval(tick,1000));STATE.loops.push(setInterval(()=>fetch('/api/ping').catch(()=>{}),30000));
   setTimeout(()=>{const f=$(setup?'#ap':'#au');if(f)f.focus();},60);
 }
 async function boot(){
@@ -2334,14 +2419,17 @@ async function vToday(m){
     /* split on " · " and ". Then/Before/After/Log", but never inside `code` spans */
     const marked2=h.split('`').map((seg,k)=>k%2?seg:seg.replace(/\s+·\s+/g,'\u0001').replace(/\.\s+(Then|Before|After|Log)\b/g,'.\u0001$1')).join('`');
     const parts=marked2.split('\u0001').map(x=>x.trim()).filter(Boolean);
-    return parts.map(p=>{let x=mdi(p);
+    return parts.map((p,si)=>{let x=mdi(p);
       x=x.replace(/\b(\d{1,2}:\d{2})(\s*[–-]\s*\d{1,2}:\d{2})?/g,'<span class="hc hc-time">🕒 $1$2</span>');
       x=x.replace(/\b(\d+(?:\.\d+)?)\s?(min|mins|h|hours?)\b/g,'<span class="hc hc-dur">⏱️ $1 $2</span>');
       x=x.replace(/\b(\d(?:\.\d+)?×)/g,'<span class="hc hc-speed">⚡ $1</span>');
       x=x.replace(/\bLog\s+(<code>[^<]*<\/code>)/g,'<span class="hc hc-log">📒 Log $1</span>');
-      return `<li>${x}</li>`;}).join('');};
+      return `<li class="agstep" data-si="${si}"><label class="agck"><input type="checkbox" data-si="${si}"><span class="agbox"></span></label><span class="agtxt">${x}</span></li>`;}).join('');};
   const agenda=`<div class="glass card agenda"><div class="row between" style="margin-top:0"><h3 style="margin:0">📋 Today's agenda</h3><span class="lbl">${ag.source==='nudge'?'🌙 from last night’s nudge':'🗓️ from this week’s plan'} · ${now.toDateString()}</span></div>
-    ${ag.rows.length?ag.rows.map((r,i)=>`<details class="agrow ${pcls(r.p)}" ${/1/.test(r.p)&&i<3?'open':''}><summary><span class="pbadge ${pcls(r.p)}">${pemo(r.p)} ${esc(r.p.replace(/[*]/g,'')||'•')}</span><span class="agtime">🕒 ${mdi(r.time.replace(/[*]/g,''))}</span><span class="agplan">${mdi(r.plan)}</span></summary>${r.how?`<ol class="aghow">${howSteps(r.how)}</ol>`:''}</details>`).join(''):'<div class="lbl">No plan rows for today in 06 yet. The nightly nudge writes tomorrow’s plan there.</div>'}</div>`;
+    ${ag.rows.length?ag.rows.map((r,i)=>{const steps=r.how?howSteps(r.how):'',n=(steps.match(/class="agstep"/g)||[]).length||1,dn=(r.done||[]).filter(x=>x<n).length,all=dn>=n;
+      return `<details class="agrow ${pcls(r.p)} ${all?'agdone':''}" data-key="${r.key}" data-n="${n}" ${/1/.test(r.p)&&i<3&&!all?'open':''}><summary><span class="pbadge ${pcls(r.p)}">${pemo(r.p)} ${esc(r.p.replace(/[*]/g,'')||'•')}</span><span class="agtime">🕒 ${mdi(r.time.replace(/[*]/g,''))}</span><span class="agplan">${mdi(r.plan)}</span><span class="agcount ${all?'ok':dn?'part':''}" title="Steps ticked">${all?'✅':dn?'🟡':'⬜'} ${dn}/${n}</span>${r.remark?'<span class="agrm" title="Has a remark">📝</span>':''}</summary>
+        ${steps?`<ol class="aghow">${steps}</ol>`:`<ol class="aghow"><li class="agstep" data-si="0"><label class="agck"><input type="checkbox" data-si="0"><span class="agbox"></span></label><span class="agtxt">Done</span></li></ol>`}
+        <div class="agfoot"><button class="ghost agall">${all?'↩️ Untick all':'✅ Mark all done'}</button><textarea class="agnote" rows="1" placeholder="📝 Remark — didn't do it? why? anything to remember…">${esc(r.remark||'')}</textarea></div></details>`;}).join(''):'<div class="lbl">No plan rows for today in 06 yet. The nightly nudge writes tomorrow’s plan there.</div>'}</div>`;
   m.innerHTML=`<div class="view">
    <div class="hero glass" data-go="focus" title="Open the focus timer"><div><div class="lbl">${now.toDateString()}</div><h1>${greet}, ${esc(S.name)}</h1>
      <div class="lbl">Study target today <b>${target}h</b> · focused so far <b>${fh.toFixed(2)}h</b></div></div>
@@ -2374,7 +2462,7 @@ async function vToday(m){
   const upd=()=>{$('#preview').textContent=line();};
   $('#lform').querySelectorAll('input,select').forEach(e=>{e.oninput=()=>{STATE.editing=true;upd();};e.onchange=e.oninput;});upd();
   $('#lsave').onclick=async()=>{await api('/api/log',{line:line()});STATE.editing=false;toast('✓ Logged — nice work');go('today',true);};
-  $('#c-cards').onclick=()=>go('cards');$('#c-mist').onclick=()=>go('mistakes');
+  $('#c-cards').onclick=()=>go('cards');$('#c-mist').onclick=()=>go('mistakes');wireAgenda(ag);
   m.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this pending log entry?'))return;await api('/api/inbox',{action:'delete',index:+b.dataset.del});toast('Deleted');go('today',true);});
   m.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const i=+b.dataset.ed,sp=$('#it'+i),full=d.inbox[i],cut=full.indexOf('): '),body=cut>=0?full.slice(cut+3):full;
     STATE.editing=true;sp.innerHTML=`<input style="width:100%" value="${esc(body)}"><div class="lbl small">Enter to save · Esc to cancel</div>`;const inp=sp.querySelector('input');inp.focus();

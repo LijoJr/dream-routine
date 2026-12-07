@@ -299,6 +299,31 @@ def api(S):
     check(S, "revision 5 min saved", ADMIN.post("/api/timer", dict(t, revision=5))[0] == 200 and json.loads(ADMIN.get("/api/settings")[1])["timer"]["revision"] == 5)
     ADMIN.post("/api/timer", dict(t, revision=0))
 
+    # ✅ agenda ticks + remarks
+    today = time.strftime("%Y-%m-%d")
+    wk = "## Week 99 (test)\n\n### 📅 Plan — " + time.strftime("%a %b ") + str(int(time.strftime("%d"))) + "\n\n| P | Time | Plan | How exactly |\n|---|---|---|---|\n| P1 | 14:30–16:30 | Study block | Read 3 lessons · Quiz set2 · Log the number |\n"
+    M.write("06-Weekly-Log.md", "# Log\n\n" + wk)
+    st, body, _ = ADMIN.get("/api/agenda?date=" + today)
+    ag = json.loads(body)
+    row = (ag.get("rows") or [{}])[0]
+    check(S, "agenda row from the nudge plan has a stable key", ag.get("source") == "nudge" and re.match(r"^[0-9a-f]{8}$", row.get("key", "")), body[:200])
+    k = row.get("key", "00000000")
+    check(S, "tick step 1", ADMIN.post("/api/agenda/check", {"date": today, "key": k, "plan": row.get("plan"), "steps": 3, "step": 0, "done": True})[0] == 200)
+    ADMIN.post("/api/agenda/check", {"date": today, "key": k, "plan": row.get("plan"), "steps": 3, "step": 2, "done": True})
+    ADMIN.post("/api/agenda/check", {"date": today, "key": k, "plan": row.get("plan"), "remark": "skipped quiz — shift ran late"})
+    row2 = json.loads(ADMIN.get("/api/agenda?date=" + today)[1])["rows"][0]
+    check(S, "ticks + remark come back with the agenda", row2["done"] == [0, 2] and "shift" in row2["remark"], str(row2))
+    saved = json.loads(M.read(M.A("data/agenda-checks.json")))
+    check(S, "saved to data/agenda-checks.json for Claude's nudge (plan text + steps + remark)", saved[today][k]["plan"] == "Study block" and saved[today][k]["steps"] == 3)
+    ADMIN.post("/api/agenda/check", {"date": today, "key": k, "plan": "x", "steps": 3, "step": 0, "done": False})
+    check(S, "untick works", json.loads(ADMIN.get("/api/agenda?date=" + today)[1])["rows"][0]["done"] == [2])
+    check(S, "bad key / bad date / bad step rejected", ADMIN.post("/api/agenda/check", {"date": today, "key": "../x", "step": 0})[0] == 400
+          and ADMIN.post("/api/agenda/check", {"date": "2026-13-45", "key": k})[0] == 400
+          and ADMIN.post("/api/agenda/check", {"date": today, "key": k, "step": 99, "done": True})[0] == 400)
+    check(S, "agenda ticks need sign-in", anon.post("/api/agenda/check", {"date": today, "key": k, "step": 0, "done": True})[0] == 401)
+    tok = M.read(M.A("config/widget.token")).strip()
+    check(S, "bubble learns how long since an app window talked to the server", "browser_age" in json.loads(ADMIN.get("/api/widget/state", headers={"X-Widget-Token": tok})[1]))
+
     # logout
     c = Client()
     c.post("/api/login", {"user": "tester", "password": PW})

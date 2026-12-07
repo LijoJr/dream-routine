@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.2.0 — 2026-12-07
+- feat: ✅ Today's agenda — a tick box on every step, a done count per block (⬜ 0/5 · 🟡 2/5 · ✅ 5/5), "✅ Mark all done", and a 📝 remark box per block (why it didn't happen, anything to remember). Saved to `data/agenda-checks.json`; Claude's 17:45 nudge reads it, reports it and carries unticked P1 steps into tomorrow
+- feat: 🫧 the bubble closes by itself ~90 s after the last app window closes (the timer runs inside the app, so a bubble without the app would only show stale time); it comes back when you open the app
+- note: schedule / timer notifications already come only from an open app window (minimised counts); nothing fires when the app is closed
+- test: 198 checks (+ agenda ticks/remarks API + browser flow, bubble close signal)
+
 ## v4.1.1 — 2026-12-07
 - chore: removed `Create public repo (one time).bat` and `Push to GitHub.bat` (pushing is automatic on every start), the old `.git-pre-move/` repo, Python caches and `_build/`
 - docs: README quick start uses the launcher

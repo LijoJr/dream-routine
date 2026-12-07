@@ -606,6 +606,9 @@ class Bubble:
             self.state, self.offset, self.ok = r.get("state") or {}, r.get("now", 0) - time.time() * 1000, True
             if r.get("show"):  # 🫧 clicked in the app while the clock is already running
                 self.bring_front()
+            if r.get("browser_age", 0) > 90:  # every Dream Routine window is closed → the timer isn't running anywhere
+                log("app window closed for 90 s — bubble closes (it comes back with the app)")
+                return self.root.destroy()
         except Exception as e:
             if self.ok or not getattr(self, "_logged_fail", False):
                 hint = " (token mismatch: an old app server answered — click 🔄 in the app or run Start Dream App)" if "403" in str(e) else ""

@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-07 13:27 · Linux · Python 3.10.12 · quick
+Run: 2026-12-07 17:16 · Linux · Python 3.10.12 · quick
 
-**187/187 passed**
+**198/198 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 15.2 ms each |
-| timer push round-trip (app → server) | 0.7 ms avg |
-| bubble button render (cached after first) | 91 ms |
-| load /api/sync | 1723 req/s · p50 9.9 ms · p95 14.9 · p99 24.3 · errors 0 |
-| load heavy pages | 338 req/s · p50 18.9 ms · p95 74.7 · errors 0 |
-| page load | 156 KB in 1.3 ms |
-| stress burst (150 parallel) | 1000 req · 443 req/s · p99 1237 ms · max 1276 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3411 requests · errors 0 · memory 30→30 MB |
+| ES256 verify (pure Python) | 15.5 ms each |
+| timer push round-trip (app → server) | 1.0 ms avg |
+| bubble button render (cached after first) | 88 ms |
+| load /api/sync | 1314 req/s · p50 11.6 ms · p95 36.2 · p99 81.8 · errors 0 |
+| load heavy pages | 315 req/s · p50 22.4 ms · p95 69.8 · errors 0 |
+| page load | 161 KB in 1.2 ms |
+| stress burst (150 parallel) | 1000 req · 754 req/s · p99 1132 ms · max 1153 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3456 requests · errors 0 · memory 32→33 MB |
 
 ## 1 · Unit
 
@@ -97,6 +97,14 @@ Run: 2026-12-07 13:27 · Linux · Python 3.10.12 · quick
 - ✅ timer has a revision setting (default 0 = off)
 - ✅ revision 31 min rejected
 - ✅ revision 5 min saved
+- ✅ agenda row from the nudge plan has a stable key
+- ✅ tick step 1
+- ✅ ticks + remark come back with the agenda
+- ✅ saved to data/agenda-checks.json for Claude's nudge (plan text + steps + remark)
+- ✅ untick works
+- ✅ bad key / bad date / bad step rejected
+- ✅ agenda ticks need sign-in
+- ✅ bubble learns how long since an app window talked to the server
 - ✅ logout ends the session
 
 ## 3 · Security
@@ -216,6 +224,9 @@ Run: 2026-12-07 13:27 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 📝 revision runs for its own length (5 min)
 - ✅ 🖥️ 📝 skipping the revision (bubble ⏭) goes to the break
 - ✅ 🖥️ bubble ⏭ during focus = finish early (not ignored)
+- ✅ 🖥️ ✅ ticking a step updates the count
+- ✅ 🖥️ ✅ tick + remark saved on the server
+- ✅ 🖥️ ✅ Mark all done ticks every step
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher
