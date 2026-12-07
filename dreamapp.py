@@ -933,15 +933,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """DNS-rebinding guard: only answer requests addressed to this PC's own app."""
         return self.headers.get("Host", "") in ALLOWED_HOSTS
 
+    def _seen(self):
+        if not self.path.startswith(("/api/widget/", "/api/version")):
+            ACTIVITY["t"] = time.time()
+
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, "bad host")
+        self._seen()
         try:
             url = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(url.query)
             p = url.path
             if p == "/":
                 return self._send(200, PAGE, "text/html; charset=utf-8")
+            if p in ("/icon.png", "/favicon.ico"):
+                try:
+                    with open(os.path.join(APP_DIR, "assets", "icon-256.png"), "rb") as f:
+                        return self._send(200, f.read(), "image/png")
+                except OSError:
+                    return self._send(404, "no icon")
+            if p == "/manifest.webmanifest":
+                return self._send(200, json.dumps({"name": "Dream Routine", "short_name": "Dream Routine", "start_url": "/",
+                                                   "display": "standalone", "background_color": "#1e1e1e", "theme_color": "#5e5ce6",
+                                                   "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}),
+                                  "application/manifest+json")
+            if p == "/api/version":  # the launcher asks this before opening the window
+                return self._json({"version": APP_VERSION, "update": code_changed()})
+            if p == "/api/ping":
+                return self._json({"ok": True})
             if p == "/api/session":
                 u = self._user()
                 st = load_settings()
@@ -1022,6 +1042,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._send(403, "bad host")
+        self._seen()
         if self.path in MUTATING:  # read-modify-write on files: one at a time, so parallel requests never lose data
             with FILE_LOCK:
                 return self._do_post()
@@ -1190,7 +1211,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 PAGE = r"""<!DOCTYPE html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Dream Routine</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌙</text></svg>">
+<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5e5ce6"><text y='.9em' font-size='90'>🌙</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <style>
@@ -1643,7 +1664,7 @@ function showAuth(mode,fp){window._fpSet=!!fp;
   const tick=()=>{const d=new Date(),t=$('#lktime'),dt=$('#lkdate');if(!t)return;
     t.textContent=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hour12:true}).replace(/\s?[AP]M/i,'');
     dt.textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});};
-  tick();STATE.loops.push(setInterval(tick,1000));
+  tick();STATE.loops.push(setInterval(tick,1000));STATE.loops.push(setInterval(()=>fetch('/api/ping').catch(()=>{}),60000));
   setTimeout(()=>{const f=$(setup?'#ap':'#au');if(f)f.focus();},60);
 }
 async function boot(){
@@ -2618,6 +2639,20 @@ def stop_other_servers():
         pass
 
 
+ACTIVITY = {"t": time.time()}
+IDLE_EXIT_MIN = float(os.environ.get("DREAM_IDLE_EXIT", "0") or 0)  # set by the launcher: stop when no window is open
+
+
+def idle_watch():
+    """App mode: once every Dream Routine window has been closed for a while, stop the bubble and the server."""
+    while True:
+        time.sleep(max(1.0, min(30.0, IDLE_EXIT_MIN * 15)))
+        if IDLE_EXIT_MIN and time.time() - ACTIVITY["t"] > IDLE_EXIT_MIN * 60:
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} no window for {IDLE_EXIT_MIN} min — stopping")
+            stop_widget()
+            os._exit(0)
+
+
 # ---------------- 🔄 restart in place (load a new version without closing the window) ----------------
 SERVER = None
 CODE_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -2655,7 +2690,12 @@ def restart_server():
         pass
     args = [sys.executable, os.path.abspath(__file__), "--wait"]
     try:
-        if os.name == "nt":
+        if os.name == "nt" and os.path.basename(sys.executable).lower().startswith("pythonw"):
+            subprocess.Popen(args, cwd=APP_DIR, creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window
+            push = os.path.join(APP_DIR, "tools", "auto_push.bat")
+            if os.path.exists(push):
+                subprocess.Popen(["cmd", "/c", push], cwd=APP_DIR, creationflags=0x08000000, close_fds=True)
+        elif os.name == "nt":
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             si.wShowWindow = 7  # minimised, not focused — same as the Start shortcut's "Dream Server" window
@@ -2765,6 +2805,12 @@ def seed_starter():
 
 if __name__ == "__main__":
     import sys
+    if sys.stdout is None or sys.stderr is None:  # windowless (pythonw): keep a log instead of a console
+        try:
+            _log = open(os.path.join(APP_DIR, "config", "server.log"), "a", encoding="utf-8", buffering=1)
+            sys.stdout = sys.stderr = _log
+        except OSError:
+            pass
     seed_starter()
     take_handoff()
     if os.name == "nt" and "--wait" not in sys.argv and PORT == 8788:  # test copies (other ports) never touch the real app
@@ -2794,4 +2840,7 @@ if __name__ == "__main__":
                 SERVER = AppServer(("127.0.0.1", PORT), Handler)
                 break
             time.sleep(0.25)
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Dream Routine {APP_VERSION} listening on {PORT}")
+    if IDLE_EXIT_MIN:
+        threading.Thread(target=idle_watch, daemon=True).start()
     SERVER.serve_forever()

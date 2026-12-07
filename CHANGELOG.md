@@ -42,6 +42,17 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.0.0 — 2026-12-07 (a real app)
+- feat: 🌙 `Dream Routine.pyw` launcher — no black server window, no .bat: starts the server hidden, shows a small "Starting…" card, opens the app window only when the server answers (fixes "localhost refused to connect" on start), pushes to GitHub silently
+- feat: 🖼️ app icon (moon + focus ring) — `assets/dream.ico` / `icon-256.png`; used for the window/taskbar (favicon + web manifest) and the shortcuts
+- feat: first run creates "Dream Routine" shortcuts on the Desktop and in the Start menu
+- feat: the server stops by itself ~10 min after the last app window closes (and stops the bubble); messages go to `config/server.log`; 🔄 restart stays windowless
+- change: `Start Dream App.bat` now just runs the launcher (kept so old habits still work)
+- feat: ⏭ Finish early — work done before the timer? End the session now: the real minutes are saved and the break (or revision) is ready. Focus page button, bubble card "⏭ Done", bubble menu
+- feat: 📝 Revision after each session (Focus → timer settings, minutes, 0 = off): after a session a revision phase waits for your click, then the break; ⏭ to skip; revision minutes are saved as a session with the note "📝 revision"
+- style: bubble card 380 px so ⏸ · +5 min · +10 min · ⏭ Done fit
+- test: 177 checks (+launcher, idle shutdown, icon/manifest/version, revision setting, finish-early + revision browser flows)
+
 ## v3.8.0 — 2026-12-06
 - feat: ⏳ last-5-minutes alert = ~2 s chime + popup + Windows notification ("➕ +5 min" button); the bubble wiggles for 2 s (fires again after +5 / +10)
 - fix: a false "Break over" alert after the next session had already started — a second app window (or a stale in-memory timer) still thought the break was running. Timer is now synced across windows, re-checked before any alert, and starting/skipping closes old timer popups + Windows notifications

@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
+Run: 2026-12-07 12:43 · Linux · Python 3.10.12 · quick
 
-**156/156 passed**
+**177/177 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 44.5 ms each |
-| timer push round-trip (app → server) | 1.3 ms avg |
-| bubble button render (cached after first) | 111 ms |
-| load /api/sync | 790 req/s · p50 22.2 ms · p95 40.2 · p99 75.5 · errors 0 |
-| load heavy pages | 226 req/s · p50 29.7 ms · p95 105.6 · errors 0 |
-| page load | 154 KB in 1.9 ms |
-| stress burst (150 parallel) | 1000 req · 344 req/s · p99 1631 ms · max 2120 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3192 requests · errors 0 · memory 34→34 MB |
+| ES256 verify (pure Python) | 31.9 ms each |
+| timer push round-trip (app → server) | 2.9 ms avg |
+| bubble button render (cached after first) | 188 ms |
+| load /api/sync | 513 req/s · p50 25.0 ms · p95 147.2 · p99 211.1 · errors 0 |
+| load heavy pages | 190 req/s · p50 34.7 ms · p95 128.4 · errors 0 |
+| page load | 156 KB in 2.9 ms |
+| stress burst (150 parallel) | 1000 req · 318 req/s · p99 2313 ms · max 2372 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3306 requests · errors 0 · memory 34→34 MB |
 
 ## 1 · Unit
 
@@ -90,6 +90,13 @@ Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
 - ✅ POST /api/save edits a note
 - ✅ bubble reads the timer state with its token
 - ✅ bubble commands reach the app, unknown ones are dropped
+- ✅ GET /icon.png → PNG app icon
+- ✅ GET /manifest.webmanifest → app name + icon
+- ✅ GET /api/version → version, no update pending
+- ✅ GET /api/ping (lock screen keep-alive)
+- ✅ timer has a revision setting (default 0 = off)
+- ✅ revision 31 min rejected
+- ✅ revision 5 min saved
 - ✅ logout ends the session
 
 ## 3 · Security
@@ -128,8 +135,10 @@ Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
 
 ## 5 · Bubble logic
 
-- ✅ running focus → Pause, +5, +10
-- ✅ paused focus → Resume, +5, +10
+- ✅ running focus → Pause, +5, +10, ⏭ Done
+- ✅ paused focus → Resume, +5, +10, ⏭ Done
+- ✅ revision waiting → Start revision + Skip
+- ✅ revision running → Pause + Skip revision
 - ✅ waiting → Start session
 - ✅ break → Pause + Skip break
 - ✅ nothing running → Start focus
@@ -141,7 +150,7 @@ Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
 - ✅ button art: corners blend into the card (anti-aliased, no square edges)
 - ✅ button art: gradient goes light → dark
 - ✅ button art: left edge has smooth in-between shades
-- ✅ card buttons fit inside 300 px (est. 7.5 px/char + padding)
+- ✅ 4 focus buttons fit inside the 380 px card (est. 7.5 px/char + padding)
 
 ## 6 · Load / performance
 
@@ -190,18 +199,36 @@ Run: 2026-12-06 22:53 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 💥 first quote is his own line
 - ✅ 🖥️ bubble +10 adds 10 minutes
 - ✅ 🖥️ bubble 💥 counts a distraction
+- ✅ 🖥️ ⏭ finish early saves the minutes actually focused (15)
+- ✅ 🖥️ ⏭ finish early → break is ready and waits for a click
+- ✅ 🖥️ 📝 revision enabled → revision phase waits after the session
+- ✅ 🖥️ 📝 revision shows on the Focus page labels
+- ✅ 🖥️ 📝 revision runs for its own length (5 min)
+- ✅ 🖥️ 📝 skipping the revision (bubble ⏭) goes to the break
+- ✅ 🖥️ bubble ⏭ during focus = finish early (not ignored)
 - ✅ 🖥️ no JavaScript errors on the page
 
-## 10 · Brute force
+## 10 · App launcher
+
+- ✅ launcher sees the running server and its version
+- ✅ launcher sees 'nothing running' on a free port
+- ✅ launcher has an icon to use
+
+## 11 · Brute force
 
 - ✅ brute force: 5 wrong passwords → locked (429)
 - ✅ wrong passwords are slowed down (~0.8 s each)
 - ✅ the right password is also locked out during the lockout
 - ✅ already signed-in sessions keep working during a lockout
 
-## 11 · Restart
+## 12 · Restart
 
 - ✅ 🔄 restart: server comes back
 - ✅ 🔄 restart: still signed in
 - ✅ 🔄 restart: bubble token kept (bubble keeps working)
 - ✅ 🔄 restart: handoff file deleted
+
+## 13 · Idle shutdown
+
+- ✅ idle shutdown: server exits on its own when no window is open
+- ✅ normal mode (tests / old .bat): server keeps running

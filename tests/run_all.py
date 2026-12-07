@@ -284,6 +284,21 @@ def api(S):
         ADMIN.post("/api/timerstate", {"state": {"running": True}})
     METRICS.append(("timer push round-trip (app → server)", f"{(time.perf_counter() - t0) / 20 * 1000:.1f} ms avg"))
 
+    # app shell: icon, manifest, version, ping (no sign-in needed — the launcher and the window use them)
+    st, body, h = anon.get("/icon.png")
+    check(S, "GET /icon.png → PNG app icon", st == 200 and body[:4] == b"\x89PNG")
+    st, body, _ = anon.get("/manifest.webmanifest")
+    check(S, "GET /manifest.webmanifest → app name + icon", st == 200 and json.loads(body)["name"] == "Dream Routine")
+    st, body, _ = anon.get("/api/version")
+    check(S, "GET /api/version → version, no update pending", st == 200 and json.loads(body)["version"].startswith("v") and json.loads(body)["update"] is False, body[:100])
+    check(S, "GET /api/ping (lock screen keep-alive)", anon.get("/api/ping")[0] == 200)
+    st, body, _ = ADMIN.get("/api/settings")
+    t = json.loads(body)["timer"]
+    check(S, "timer has a revision setting (default 0 = off)", t.get("revision") == 0, str(t))
+    check(S, "revision 31 min rejected", ADMIN.post("/api/timer", dict(t, revision=31))[0] == 400)
+    check(S, "revision 5 min saved", ADMIN.post("/api/timer", dict(t, revision=5))[0] == 200 and json.loads(ADMIN.get("/api/settings")[1])["timer"]["revision"] == 5)
+    ADMIN.post("/api/timer", dict(t, revision=0))
+
     # logout
     c = Client()
     c.post("/api/login", {"user": "tester", "password": PW})
@@ -384,8 +399,10 @@ def widget(S):
         W.state = dict({"active": True, "mode": "timer", "work": True, "running": True, "endAt": now + 1500 * 1000,
                         "total": 2700, "phase": "work", "session": 1, "sessions": 5, "label": "AZ-700"}, **k)
         return [b[1] for b in W.buttons()]
-    check(S, "running focus → Pause, +5, +10", st() == ["pause", "ext5", "ext10"], str(st()))
-    check(S, "paused focus → Resume, +5, +10", st(running=False, left=900) == ["resume", "ext5", "ext10"])
+    check(S, "running focus → Pause, +5, +10, ⏭ Done", st() == ["pause", "ext5", "ext10", "skip"], str(st()))
+    check(S, "paused focus → Resume, +5, +10, ⏭ Done", st(running=False, left=900) == ["resume", "ext5", "ext10", "skip"])
+    check(S, "revision waiting → Start revision + Skip", st(phase="rev", work=False, waiting=True) == ["go", "skip"])
+    check(S, "revision running → Pause + Skip revision", st(phase="rev", work=False) == ["pause", "skip"])
     check(S, "waiting → Start session", st(waiting=True) == ["go"])
     check(S, "break → Pause + Skip break", st(work=False, phase="break") == ["pause", "skip"], str(st(work=False, phase="break")))
     check(S, "nothing running → Start focus", st(active=False) == ["start"])
@@ -415,8 +432,9 @@ def widget(S):
     g["pill_pixels"](100, 28, "#8e8cff", "#5e5ce6", "#a9a7ff", "#1b1a33", "#3a3880")
     METRICS.append(("bubble button render (cached after first)", f"{(time.perf_counter() - t) * 1000:.0f} ms"))
     # labels fit in the card
-    widths = [len(t) for t, *_ in [("▶  Resume",), ("+5 min",), ("+10 min",)]]
-    check(S, "card buttons fit inside 300 px (est. 7.5 px/char + padding)", 16 + sum(w * 7.5 + 26 for w in widths) + 16 <= 284)
+    widths = [len(t) for t in ["⏸  Pause", "+5 min", "+10 min", "⏭  Done"]]
+    cw = g["CARD_W"]
+    check(S, f"4 focus buttons fit inside the {cw} px card (est. 7.5 px/char + padding)", 16 + sum(w * 7.5 + 22 for w in widths) + 8 * 3 <= cw - 20)
 
 
 # ================================================================ 6. LOAD / PERFORMANCE
@@ -527,6 +545,36 @@ def soak(S):
 
 
 # ================================================================ 9. RESTART
+def idle(S):
+    """App mode: the server stops by itself when no window has talked to it for DREAM_IDLE_EXIT minutes."""
+    port = PORT + 1
+    env = dict(os.environ, DREAM_PORT=str(port), DREAM_IDLE_EXIT="0.05")  # 3 seconds
+    p = subprocess.Popen([sys.executable, os.path.join(TAPP, "dreamapp.py")], cwd=TAPP, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        p.wait(timeout=20)
+        check(S, "idle shutdown: server exits on its own when no window is open", True)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        check(S, "idle shutdown: server exits on its own when no window is open", False, "still running after 20 s")
+    env["DREAM_IDLE_EXIT"] = "0"
+    p = subprocess.Popen([sys.executable, os.path.join(TAPP, "dreamapp.py")], cwd=TAPP, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(6)
+    check(S, "normal mode (tests / old .bat): server keeps running", p.poll() is None)
+    p.kill()
+
+
+def launcher(S):
+    src = open(os.path.join(TAPP, "Dream Routine.pyw"), encoding="utf-8").read()
+    g = {"__file__": os.path.join(TAPP, "Dream Routine.pyw"), "__name__": "launcher_t"}
+    exec(compile(src, "launcher", "exec"), g)
+    g["PORT"] = PORT
+    v = g["version"]()
+    check(S, "launcher sees the running server and its version", v and v.get("version", "").startswith("v") and v.get("update") is False, str(v))
+    g["PORT"] = PORT + 7
+    check(S, "launcher sees 'nothing running' on a free port", g["version"]() is None)
+    check(S, "launcher has an icon to use", os.path.exists(os.path.join(TAPP, "assets", "dream.ico")))
+
+
 def restart(S):
     tok = M.read(M.A("config/widget.token")).strip()
     st = ADMIN.post("/api/restart", {})[0]
@@ -598,8 +646,10 @@ def main():
         run("7 · Stress", stress)
         run("8 · Soak", soak)
         run("9 · Frontend", frontend)
-        run("10 · Brute force", bruteforce)
-        run("11 · Restart", restart)
+        run("10 · App launcher", launcher)
+        run("11 · Brute force", bruteforce)
+        run("12 · Restart", restart)
+        run("13 · Idle shutdown", idle)
     finally:
         subprocess.run(["pkill", "-f", f"{TAPP}/dreamapp.py"], capture_output=True) if os.name != "nt" else None
         try:

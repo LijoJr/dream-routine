@@ -68,6 +68,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("bubble +10 adds 10 minutes", ev("T.ext===10"));
   ev("timerAction('distract')");
   check("bubble 💥 counts a distraction", ev("T.distractions===4"));
+  // 7. ⏭ finish early → session saved with the real minutes, break waits
+  const sessCount = async () => (await (await fetch(base + "/api/sessions?from=2000-01-01&to=2999-01-01", { headers: { Cookie: cookie } })).json()).length;
+  ev("S.timer.revision=0;resetTimer(true);T.label='Test';beginWork(false);T.endAt=Date.now()+30*60000;tsave();");  // 45-min session, 15 min in
+  let n0 = await sessCount();
+  await ev("finishEarly()"); await sleep(400);
+  const last = (await (await fetch(base + "/api/sessions?from=2000-01-01&to=2999-01-01", { headers: { Cookie: cookie } })).json()).slice(-1)[0] || {};
+  check("⏭ finish early saves the minutes actually focused (15)", (await sessCount()) === n0 + 1 && last.minutes === 15, JSON.stringify(last));
+  check("⏭ finish early → break is ready and waits for a click", ev("(T.phase==='break'||T.phase==='long')&&T.waiting") && popup().includes("finished early"), ev("T.phase") + " " + popup());
+  // 8. revision on → after the session a 📝 revision waits, then the break
+  ev("S.timer.revision=5;resetTimer(true);beginWork(false);T.endAt=Date.now()-1000;tsave();");
+  await ev("phaseDone()"); await sleep(300);
+  check("📝 revision enabled → revision phase waits after the session", ev("T.phase==='rev'&&T.waiting") && popup().includes("Revision"), ev("T.phase") + " " + popup());
+  check("📝 revision shows on the Focus page labels", ev("phaseName()").includes("Revision"));
+  ev("startWaiting();");
+  check("📝 revision runs for its own length (5 min)", ev("Math.round(phaseLen()/60)===5&&T.running"));
+  ev("timerAction('skip')"); await sleep(300);
+  check("📝 skipping the revision (bubble ⏭) goes to the break", ev("(T.phase==='break'||T.phase==='long')&&T.waiting"), ev("T.phase"));
+  ev("S.timer.revision=0;resetTimer(true);beginWork(false);tsave();timerAction('skip');"); await sleep(300);
+  check("bubble ⏭ during focus = finish early (not ignored)", ev("T.phase!=='work'"), ev("T.phase"));
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

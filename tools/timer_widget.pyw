@@ -66,7 +66,7 @@ TOKEN_FILE = os.path.join(APP_DIR, "config", "widget.token")
 POS_FILE = os.path.join(APP_DIR, "config", "widget.pos")
 W, H = 84, 100                # icon window (matches frames.bin)
 KEY = "#010203"               # transparent colour for card/menu corners
-CARD_W, CARD_H = 370, 178
+CARD_W, CARD_H = 380, 178
 C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
 # button styles: (gradient top, gradient bottom, border, text) — normal and hover
@@ -524,7 +524,7 @@ class Bubble:
         text, cmd, hov = todo.pop(0)
         try:
             top, bot, border, _ = BTN[cmd][hov]
-            pill_image(int(self.f_btn.measure(text) + 26), 28, top, bot, border, C["bg"],
+            pill_image(int(self.f_btn.measure(text) + 22), 28, top, bot, border, C["bg"],
                        "#3a3880" if cmd in ("start", "go", "resume") else C["shadow"])
         except Exception as e:
             return log(f"warm pills: {e}")
@@ -710,7 +710,7 @@ class Bubble:
         btns = self.buttons()
         x, y = 16, 134
         for text, cmd, primary in btns:
-            bw = self.f_btn.measure(text) + 26
+            bw = self.f_btn.measure(text) + 22
             hov = self.btn_hover == cmd
             top, bot, border, fg = BTN.get(cmd, BTN["pause"])[1 if hov else 0]
             lift = 1 if hov else 0
