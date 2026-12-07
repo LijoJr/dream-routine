@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.1.1 — 2026-12-07
+- chore: removed `Create public repo (one time).bat` and `Push to GitHub.bat` (pushing is automatic on every start), the old `.git-pre-move/` repo, Python caches and `_build/`
+- docs: README quick start uses the launcher
+
 ## v4.1.0 — 2026-12-07
 - feat: ⏰ countdown alerts — focus: 10, 5 and 1 minute left; break: 1 minute left. Each = ~2 s chime + popup + Windows notification (focus ones have ➕ +5 min) + 2 s bubble wiggle. Each fires once; +5/+10 re-arms them; opening the app late never fires stale ones
 - style: 🫧 break buttons are green like the break state (⏸ Pause = deep green, ⏭ Skip break / ▶ Resume / ☕ Start break = bright green) with a green glow

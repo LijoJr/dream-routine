@@ -17,7 +17,7 @@ A private, offline **study + routine dashboard** that runs on your own PC. Every
    cd "%USERPROFILE%\Documents\My Routine"
    git clone https://github.com/<owner>/dream-routine.git "Dream App"
    ```
-3. Double-click **`Dream App\Start Dream App.bat`** → it opens at http://localhost:8788 (Edge app window).
+3. Double-click **`Dream App\tools\launcher.pyw`** once → it starts the app (no console window), opens it at http://localhost:8788 as an app window, and adds a **Dream Routine** shortcut to your Desktop and Start menu. After that, just search **Dream** in the Start menu.
 4. First run: starter templates are copied into your folder automatically, then create your local account.
 5. Open ⚙️ **Settings** → set your name, study targets, exam countdowns and reminders.
 
