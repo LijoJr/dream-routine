@@ -47,13 +47,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   w.dispatchEvent(new w.StorageEvent("storage", { key: "dr_timer", newValue: saved }));
   check("timer change in another window is mirrored here", ev("T.phase==='long'&&T.session===3"));
 
-  // 4. last 5 minutes → popup with +5 action, fires once
-  ev("Object.assign(T,{mode:'timer',phase:'work',running:true,waiting:false,warned5:false,endAt:Date.now()+200000,session:1});tsave();timerTick();");
-  check("5 minutes left → '⏳ 5 minutes left' popup with a +5 button", popup().includes("5 minutes left") && popup().includes("+5"), popup());
-  ev("document.getElementById('drpop').hidden=true;timerTick();");
-  check("…and only once per session", !popup().includes("5 minutes left") && ev("T.warned5===true"));
-  ev("document.getElementById('popGo')&&0;extendTimer(5);");
-  check("+5 min re-arms the 5-minute alert", ev("T.warned5===false&&T.ext===5"));
+  // 4. countdown alerts: focus 10 / 5 / 1 min, break 1 min — each once
+  const at = (secLeft, phase = "work") => { ev(`Object.assign(T,{endAt:Date.now()+${secLeft}*1000});document.getElementById('drpop').hidden=true;timerTick();`); return popup(); };
+  ev("Object.assign(T,{mode:'timer',phase:'work',running:true,waiting:false,warned:[],ext:0,endAt:Date.now()+45*60000,session:1});tsave();");
+  check("no alert with 20 min left", !at(1200).includes("left"));
+  check("⏰ 10 minutes left → popup", at(598).includes("10 minutes left"), popup());
+  check("…10-min alert fires once", !at(590).includes("10 minutes left"));
+  check("⏰ 5 minutes left → popup with +5", at(299).includes("5 minutes left") && popup().includes("+5"), popup());
+  check("⏰ 1 minute left → popup", at(59).includes("1 minute left"), popup());
+  check("alerts recorded once each", ev("JSON.stringify(T.warned)") === "[10,5,1]", ev("JSON.stringify(T.warned)"));
+  check("bubble gets an alert timestamp to wiggle", ev("T.alertAt>0"));
+  ev("extendTimer(5);");
+  check("+5 min re-arms the alerts", ev("T.warned.length===0&&T.ext===5"));
+  ev("Object.assign(T,{phase:'break',warned:[],endAt:Date.now()+5*60000});tsave();");
+  check("break: no 10/5-min alerts", !at(299).includes("left"));
+  check("☕ break: 1 minute left → popup", at(59).includes("1 minute of break left"), popup());
+  ev("Object.assign(T,{phase:'work',warned:[],endAt:Date.now()+8*60000});tsave();");
+  check("opening the app late doesn't fire stale alerts (8 min left → no 10-min alert)", !at(480).includes("10 minutes"));
 
   // 5. distraction quotes rotate
   ev("T.distractions=0;localStorage.setItem('dr_qi','0');");

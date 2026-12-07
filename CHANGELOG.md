@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.1.0 — 2026-12-07
+- feat: ⏰ countdown alerts — focus: 10, 5 and 1 minute left; break: 1 minute left. Each = ~2 s chime + popup + Windows notification (focus ones have ➕ +5 min) + 2 s bubble wiggle. Each fires once; +5/+10 re-arms them; opening the app late never fires stale ones
+- style: 🫧 break buttons are green like the break state (⏸ Pause = deep green, ⏭ Skip break / ▶ Resume / ☕ Start break = bright green) with a green glow
+- test: 187 checks
+
 ## v4.0.1 — 2026-12-07
 - fix: Windows search showed "Dream Routine.pyw" (a Python file with the Python icon) — the launcher moved to `tools/launcher.pyw`, so search finds only the app shortcut
 - fix: shortcut icon is copied to `%LOCALAPPDATA%\DreamRoutine\dream.ico` (OneDrive files can be cloud-only → Windows fell back to the Python icon); shortcuts are rebuilt once (v2)

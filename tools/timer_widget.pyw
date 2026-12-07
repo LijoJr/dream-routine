@@ -75,6 +75,8 @@ BTN = {
     "start": _PRIMARY, "go": _PRIMARY, "resume": _PRIMARY,
     "pause": (("#3d3b78", "#2f2d60", "#57549a", "#e6e4ff"), ("#4b4892", "#3a3874", "#7a77c4", "#ffffff")),
     "skip": (("#3a2d66", "#2c2250", "#6b55c8", "#d4c6ff"), ("#4a3a80", "#382b66", "#9a84f0", "#ffffff")),
+    "bpause": (("#1f4d3a", "#173b2d", "#2f8f62", "#b8f5d4"), ("#28634a", "#1e4c39", "#3fbf82", "#ffffff")),
+    "bskip": (("#2fbf71", "#1f9a58", "#6fe0a3", "#ffffff"), ("#45d184", "#28ad66", "#a3f0c6", "#ffffff")),
     "ext5": (("#3d3020", "#2e2418", "#8a6a2c", "#ffc46b"), ("#4d3c24", "#3a2d1c", "#c99535", "#ffd89a")),
     "ext10": (("#40261f", "#311c18", "#93503d", "#ff9e80"), ("#52302a", "#3e231e", "#d06a50", "#ffc1ad")),
     "open": (("#2c2a52", "#2c2a52", "#45427c", "#b9b6ff"), ("#3d3a72", "#3d3a72", "#7d7bff", "#ffffff")),
@@ -126,6 +128,11 @@ def pill_pixels(w, h, top, bot, border, bg, shadow, ss=3):
 
 
 _PILLS = {}
+
+
+def shade(key):
+    """Soft glow under a button: lavender for start/resume, green for break buttons, dark otherwise."""
+    return "#3a3880" if key in ("start", "go", "resume") else "#1d5a3c" if key in ("bskip", "bpause") else C["shadow"]
 
 
 def pill_image(w, h, top, bot, border, bg, shadow):
@@ -421,13 +428,14 @@ class Bubble:
         self.root.after(30, self.animate)
 
     def alert_check(self, st):
-        """Last 5 minutes of a focus session: beep + wiggle once, then a small wiggle every minute."""
-        key = (self.state.get("key") or "on") if st == "last5" else None
+        """The app raised a countdown alert (10 / 5 / 1 min): wiggle for 2 s (the app plays the sound)."""
+        key = self.state.get("alert") or 0
         now = time.time()
         if key and key != self.alert_key:
-            self.alert_key, self.last_alert, self.shake_until = key, now, now + 2.0  # 2 s wiggle (the app plays the sound)
-        elif key and now - self.last_alert > 60:
-            self.last_alert, self.shake_until = now, now + 0.8
+            first = self.alert_key is None
+            self.alert_key = key
+            if not first or now - key / 1000 < 10:  # don't replay an old alert when the bubble starts
+                self.last_alert, self.shake_until = now, now + 2.0
 
     def show_time(self):
         s = self.state
@@ -513,19 +521,25 @@ class Bubble:
         self.close_menu()
         self.toggle_card()
 
+    def style_key(self, cmd):
+        """Break buttons are green (break colour); everything else keeps its own colour."""
+        if self.is_break():
+            return {"pause": "bpause", "resume": "bskip", "skip": "bskip", "go": "bskip"}.get(cmd, cmd)
+        return cmd
+
     def warm_pills(self, todo=None):
         """Render every button image in the background (one per 40 ms) so the card opens instantly."""
         if todo is None:
             labels = [("▶  Start focus", "start"), ("☕  Start break", "go"), ("⏭  Skip break", "skip"), ("▶  Start session", "go"),
-                      ("⏸  Pause", "pause"), ("▶  Resume", "resume"), ("+5 min", "ext5"), ("+10 min", "ext10"), ("⏭  Done", "skip"), ("📝  Start revision", "go"), ("⏭  Skip revision", "skip"), ("⏭  Skip", "skip")]
+                      ("⏸  Pause", "pause"), ("▶  Resume", "resume"), ("+5 min", "ext5"), ("+10 min", "ext10"), ("⏭  Done", "skip"), ("📝  Start revision", "go"), ("⏭  Skip revision", "skip"), ("⏭  Skip", "skip"), ("⏸  Pause", "bpause"), ("⏭  Skip break", "bskip"), ("▶  Resume", "bskip"), ("☕  Start break", "bskip")]
             todo = [(t, c, h) for t, c in labels for h in (0, 1)]
         if not todo or not hasattr(self, "f_btn"):
             return
         text, cmd, hov = todo.pop(0)
         try:
-            top, bot, border, _ = BTN[cmd][hov]
+            top, bot, border, _ = BTN[cmd][hov] if cmd in BTN else BTN["pause"][hov]
             pill_image(int(self.f_btn.measure(text) + 22), 28, top, bot, border, C["bg"],
-                       "#3a3880" if cmd in ("start", "go", "resume") else C["shadow"])
+                       shade(cmd))
         except Exception as e:
             return log(f"warm pills: {e}")
         self.root.after(40, lambda: self.warm_pills(todo))
@@ -632,7 +646,7 @@ class Bubble:
             if s.get("waiting"):
                 return [("☕  Start break", "go", True), ("⏭  Skip break", "skip", False)]
             first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
-            return [first, ("⏭  Skip break", "skip", False)]
+            return [first, ("⏭  Skip break", "skip", False)]  # drawn in green (see BTN_BREAK)
         if s.get("phase") == "rev":
             if s.get("waiting"):
                 return [("📝  Start revision", "go", True), ("⏭  Skip", "skip", False)]
@@ -712,9 +726,9 @@ class Bubble:
         for text, cmd, primary in btns:
             bw = self.f_btn.measure(text) + 22
             hov = self.btn_hover == cmd
-            top, bot, border, fg = BTN.get(cmd, BTN["pause"])[1 if hov else 0]
+            top, bot, border, fg = BTN.get(self.style_key(cmd), BTN["pause"])[1 if hov else 0]
             lift = 1 if hov else 0
-            img = pill_image(int(bw), 28, top, bot, border, C["bg"], "#3a3880" if primary else C["shadow"])
+            img = pill_image(int(bw), 28, top, bot, border, C["bg"], shade(self.style_key(cmd)))
             cv.create_image(x, y - lift, image=img, anchor="nw")
             cv.create_text(x + bw / 2, y + 14 - lift, text=text, fill=fg, font=self.f_btn)
             hits.append((x, y - 4, x + bw, y + 32, cmd))

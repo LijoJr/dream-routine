@@ -1,20 +1,20 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-07 12:55 · Linux · Python 3.10.12 · quick
+Run: 2026-12-07 13:27 · Linux · Python 3.10.12 · quick
 
-**177/177 passed**
+**187/187 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 18.0 ms each |
-| timer push round-trip (app → server) | 0.9 ms avg |
-| bubble button render (cached after first) | 108 ms |
-| load /api/sync | 1052 req/s · p50 17.3 ms · p95 25.9 · p99 46.5 · errors 0 |
-| load heavy pages | 248 req/s · p50 27.4 ms · p95 93.8 · errors 0 |
-| page load | 156 KB in 1.4 ms |
-| stress burst (150 parallel) | 1000 req · 389 req/s · p99 1551 ms · max 2074 ms · errors 0 |
+| ES256 verify (pure Python) | 15.2 ms each |
+| timer push round-trip (app → server) | 0.7 ms avg |
+| bubble button render (cached after first) | 91 ms |
+| load /api/sync | 1723 req/s · p50 9.9 ms · p95 14.9 · p99 24.3 · errors 0 |
+| load heavy pages | 338 req/s · p50 18.9 ms · p95 74.7 · errors 0 |
+| page load | 156 KB in 1.3 ms |
+| stress burst (150 parallel) | 1000 req · 443 req/s · p99 1237 ms · max 1276 ms · errors 0 |
 | soak 8s (app+bubble traffic ×8) | 3411 requests · errors 0 · memory 30→30 MB |
 
 ## 1 · Unit
@@ -144,8 +144,10 @@ Run: 2026-12-07 12:55 · Linux · Python 3.10.12 · quick
 - ✅ nothing running → Start focus
 - ✅ last 5 minutes → orange 'last5' state
 - ✅ plenty of time → 'focus' state
-- ✅ 5-min alert fires once (then only a light wiggle each minute)
-- ✅ after +5/+10 the alert can fire again
+- ✅ bubble start: an old alert is not replayed
+- ✅ new alert → 2 s wiggle
+- ✅ same alert → no second wiggle
+- ✅ break buttons use the green styles
 - ✅ button art: 60×32 image
 - ✅ button art: corners blend into the card (anti-aliased, no square edges)
 - ✅ button art: gradient goes light → dark
@@ -191,9 +193,17 @@ Run: 2026-12-07 12:55 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ starting the session closes the old 'Break over' popup
 - ✅ 🖥️ stale copy of a finished break → no false 'Break over' alert
 - ✅ 🖥️ timer change in another window is mirrored here
-- ✅ 🖥️ 5 minutes left → '⏳ 5 minutes left' popup with a +5 button
-- ✅ 🖥️ …and only once per session
-- ✅ 🖥️ +5 min re-arms the 5-minute alert
+- ✅ 🖥️ no alert with 20 min left
+- ✅ 🖥️ ⏰ 10 minutes left → popup
+- ✅ 🖥️ …10-min alert fires once
+- ✅ 🖥️ ⏰ 5 minutes left → popup with +5
+- ✅ 🖥️ ⏰ 1 minute left → popup
+- ✅ 🖥️ alerts recorded once each
+- ✅ 🖥️ bubble gets an alert timestamp to wiggle
+- ✅ 🖥️ +5 min re-arms the alerts
+- ✅ 🖥️ break: no 10/5-min alerts
+- ✅ 🖥️ ☕ break: 1 minute left → popup
+- ✅ 🖥️ opening the app late doesn't fire stale alerts (8 min left → no 10-min alert)
 - ✅ 🖥️ 💥 each hit shows a different quote
 - ✅ 🖥️ 💥 hits are counted
 - ✅ 🖥️ 💥 first quote is his own line

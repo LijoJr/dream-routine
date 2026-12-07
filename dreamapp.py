@@ -1924,12 +1924,23 @@ const timerActive=()=>T.mode==='timer'&&T.phase!=='idle';
 const phaseLen=()=>(T.phase==='break'?C().break:T.phase==='long'?C().long_break:T.phase==='rev'?(C().revision||5):C().work+(T.ext||0))*60;
 const phaseName=()=>T.phase==='work'?`Session ${T.session} of ${C().sessions}`:T.phase==='rev'?'📝 Revision':T.phase==='long'?'Long break':'Short break';
 /* extend the running/paused work session (Dec 1, his ask) */
-function extendTimer(min){if(T.mode!=='timer'||T.phase!=='work'||T.waiting)return;T.ext=(T.ext||0)+min;T.left+=min*60;if(T.running)T.endAt+=min*60000;T.warned5=false;tsave();toast(`⏱️ +${min} min added to this session`);refreshFocusViews();updFloat(true);}
+function extendTimer(min){if(T.mode!=='timer'||T.phase!=='work'||T.waiting)return;T.ext=(T.ext||0)+min;T.left+=min*60;if(T.running)T.endAt+=min*60000;T.warned=[];tsave();toast(`⏱️ +${min} min added to this session`);refreshFocusViews();updFloat(true);}
 const displayTime=()=>T.mode==='stopwatch'?mmss(swElapsed()):mmss(T.phase==='idle'?C().work*60:remaining());
 const todayTarget=()=>{const d=new Date().getDay();return d===6?S.targets.sat:d===0?S.targets.sun:S.targets.weekday;};
 let _saveT=null,_phaseBusy=false;
 function beep(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();[0,.28,.56].forEach(t=>{const o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=880;o.connect(g);g.connect(a.destination);const s=a.currentTime+t;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.25,s+.02);g.gain.exponentialRampToValueAtTime(.0001,s+.22);o.start(s);o.stop(s+.24);});}catch(e){}}
-/* ⏳ last-5-minutes alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
+/* ⏰ countdown alerts (his ask, Dec 7): focus → 10, 5 and 1 min left; break → 1 min left. Each = ~2 s chime + popup + Windows notification + bubble wiggle */
+function timeAlerts(){
+  if(T.mode!=='timer'||!T.running||T.waiting||!timerActive())return;
+  const rem=remaining(),marks=T.phase==='work'?[10,5,1]:[1];T.warned=T.warned||[];
+  for(const mk of marks){
+    if(rem<=mk*60&&rem>mk*60-30&&phaseLen()>mk*60+30&&!T.warned.includes(mk)){
+      T.warned.push(mk);T.alertAt=Date.now();tsave();alarm5();
+      if(T.phase==='work')notify(`${T.label?T.label+' · ':''}${mk===1?'Last minute — finish your sentence.':mk===5?'Wrap up this session, or add a few more minutes.':'10 minutes to go — stay with it.'}`,
+        {title:`⏳ ${mk} minute${mk>1?'s':''} left`,icon:'⏳',phase:true,sticky:false,action:{label:'➕ +5 min',fn:()=>extendTimer(5)}});
+      else notify(`Break ends in 1 minute — get back to your desk.`,{title:'☕ 1 minute of break left',icon:'☕',phase:true,sticky:false});
+      refreshFocusViews();updFloat(true);break;}}}
+/* ⏳ alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
 function alarm5(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
   for(let i=0;i<6;i++){const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=i%2?1046:784;o.connect(g);g.connect(a.destination);
     const s=a.currentTime+i*0.33;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.3,s+.03);g.gain.exponentialRampToValueAtTime(.0001,s+.3);o.start(s);o.stop(s+.32);}}catch(e){}}
@@ -1953,8 +1964,8 @@ async function recordSession(minutes,mode){
   catch(e){toast('Could not save session: '+e.message,'err');}
 }
 /* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
-function beginWork(hold){if(!hold)clearPhaseAlerts();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned5=false;T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
-function beginBreak(long,hold){const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginWork(hold){if(!hold)clearPhaseAlerts();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned=[];T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginBreak(long,hold){T.warned=[];const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
 function startWaiting(){clearPhaseAlerts();if(T.phase==='rev')T.revStart=hhmm(new Date());if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
 const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='rev'?'▶ Start revision':T.phase==='long'?'▶ Start long break':'▶ Start break';
 function resetTimer(keepMode){const mode=T.mode;Object.assign(T,{phase:'idle',running:false,waiting:false,endAt:0,left:0,session:1,distractions:0,swStart:0,swAcc:0,startClock:'',startDate:''});if(keepMode)T.mode=mode;tsave();document.title='Dream Routine';}
@@ -1999,9 +2010,7 @@ function timerTick(){
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
-  if(T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300&&!T.warned5){T.warned5=true;tsave();alarm5();
-    notify(`${T.label?T.label+' · ':''}Wrap up this session, or add a few more minutes.`,{title:'⏳ 5 minutes left',icon:'⏳',phase:true,sticky:false,action:{label:'➕ +5 min',fn:()=>extendTimer(5)}});
-    refreshFocusViews();updFloat(true);}
+  timeAlerts();
   updFloat();updPip();pushTimerState();
 }
 /* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
@@ -2023,7 +2032,7 @@ async function pushTimerState(){
   if(_pushBusy||!S)return;_pushBusy=true;
   const act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const st={mode:T.mode,phase:T.phase,running:!!T.running,waiting:!!T.waiting,active:act,label:T.label||'',session:T.session,sessions:C().sessions,
-    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work,key:(T.startDate||'')+' '+(T.startClock||'')+'/'+(T.ext||0)};
+    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work,key:(T.startDate||'')+' '+(T.startClock||'')+'/'+(T.ext||0),alert:T.alertAt||0};
   try{const r=await fetch('/api/timerstate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:st})});
     if(r.ok){const j=await r.json();(j.cmds||[]).forEach(timerAction);}}catch(e){}
   _pushBusy=false;}

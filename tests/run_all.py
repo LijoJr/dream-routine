@@ -411,16 +411,20 @@ def widget(S):
     check(S, "last 5 minutes → orange 'last5' state", W.status(rem) == "last5", f"{rem} {W.status(rem)}")
     st()
     check(S, "plenty of time → 'focus' state", W.status(W.numbers()[0]) == "focus")
-    # 5-minute alert fires once per session
+    # countdown alerts: the bubble wiggles once per new alert from the app (10 / 5 / 1 min)
     W.alert_key, W.last_alert, W.shake_until = None, 0, 0
-    W.state["key"] = "s1"
-    W.alert_check("last5")
+    W.state["alert"] = (time.time() - 60) * 1000
+    W.alert_check("focus")
+    check(S, "bubble start: an old alert is not replayed", W.shake_until == 0)
+    W.state["alert"] = time.time() * 1000
+    W.alert_check("focus")
     first = W.shake_until
-    W.alert_check("last5")
-    check(S, "5-min alert fires once (then only a light wiggle each minute)", first > 0 and W.shake_until == first)
-    W.state["key"] = "s1+ext"
-    W.alert_check("last5")
-    check(S, "after +5/+10 the alert can fire again", W.shake_until >= first)
+    check(S, "new alert → 2 s wiggle", 1.8 < first - time.time() <= 2.0)
+    W.alert_check("focus")
+    check(S, "same alert → no second wiggle", W.shake_until == first)
+    W.is_break = lambda: True
+    check(S, "break buttons use the green styles", W.style_key("skip") == "bskip" and W.style_key("pause") == "bpause")
+    W.is_break = types.MethodType(g["Bubble"].is_break, W)
     # button art
     rows = g["pill_pixels"](60, 28, "#8e8cff", "#5e5ce6", "#a9a7ff", "#1b1a33", "#3a3880")
     check(S, "button art: 60×32 image", len(rows) == 32 and all(len(r) == 60 for r in rows))
