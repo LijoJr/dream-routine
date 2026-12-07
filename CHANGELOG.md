@@ -42,6 +42,13 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.3.0 — 2026-12-07
+- feat: 🔔 notifications now come from **"Dream Routine"** with the moon icon instead of "localhost via Microsoft Edge": the app registers its name + icon for Windows notifications (current user only, no admin) and sends native Windows toasts
+- feat: timer alerts are "reminder" toasts that stay on screen with **Open** / **Dismiss**; clicking any notification brings the open Dream Routine window to the front (Focus alerts open the Focus page) instead of opening a second window (`dreamroutine:` link → launcher `--focus`)
+- feat: old timer toasts are removed from the notification centre when you start / skip the next phase
+- fallback: off Windows (or if registration fails) the app keeps using Edge notifications
+- test: 205 checks (+ toast XML, notify API, window detection)
+
 ## v4.2.0 — 2026-12-07
 - feat: ✅ Today's agenda — a tick box on every step, a done count per block (⬜ 0/5 · 🟡 2/5 · ✅ 5/5), "✅ Mark all done", and a 📝 remark box per block (why it didn't happen, anything to remember). Saved to `data/agenda-checks.json`; Claude's 17:45 nudge reads it, reports it and carries unticked P1 steps into tomorrow
 - feat: 🫧 the bubble closes by itself ~90 s after the last app window closes (the timer runs inside the app, so a bubble without the app would only show stale time); it comes back when you open the app

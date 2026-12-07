@@ -224,6 +224,21 @@ def unit(S):
     M.write(M.A("config/widget.log"), "2026-01-01 10:01:00 start v3.4: ulw=True\n2026-01-01 10:01:01 tkinter missing\n")
     check(S, "widget_error(): a new error after start is reported", "missing" in M.widget_error())
 
+    # 🔔 native notification XML (Windows toast) — valid, escaped, sticky alerts get buttons
+    import xml.etree.ElementTree as ET
+    x = M.toast_xml("⏳ 5 <minutes> left", "Wrap up & add 'more' time", True, "focus")
+    try:
+        t = ET.fromstring(x)
+        ok = t.get("scenario") == "reminder" and t.get("launch") == "dreamroutine:focus" and len(t.findall(".//action")) == 2 \
+            and t.find(".//text").text == "⏳ 5 <minutes> left"
+    except ET.ParseError as e:
+        ok = False
+    check(S, "toast XML: valid, text escaped, sticky = reminder with Open/Dismiss", ok, x)
+    t2 = ET.fromstring(M.toast_xml("Hi", "there", False, "today"))
+    check(S, "toast XML: normal toast has no buttons and opens the app on click", t2.get("scenario") is None and not t2.findall(".//action")
+          and t2.get("activationType") == "protocol")
+    check(S, "no Windows → no native toasts (app falls back to browser notifications)", (os.name == "nt") or M.show_toast("a", "b") is False)
+
     # agenda + tips never crash on empty files
     try:
         M.today_agenda("2026-12-06"), M.parse_tips()
@@ -323,6 +338,13 @@ def api(S):
     check(S, "agenda ticks need sign-in", anon.post("/api/agenda/check", {"date": today, "key": k, "step": 0, "done": True})[0] == 401)
     tok = M.read(M.A("config/widget.token")).strip()
     check(S, "bubble learns how long since an app window talked to the server", "browser_age" in json.loads(ADMIN.get("/api/widget/state", headers={"X-Widget-Token": tok})[1]))
+
+    st, body, _ = ADMIN.get("/api/session")
+    check(S, "session tells the page whether native notifications are available", "native_toasts" in json.loads(body))
+    check(S, "POST /api/notify answers (ok=false off Windows / in test copies)", ADMIN.post("/api/notify", {"title": "t", "body": "b"})[0] == 200)
+    check(S, "/api/notify needs sign-in", Client().post("/api/notify", {"title": "t"})[0] == 401)
+    st, body, _ = anon.get("/api/version")
+    check(S, "/api/version says whether an app window is open (notification click reuses it)", "window" in json.loads(body))
 
     # logout
     c = Client()

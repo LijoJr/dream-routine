@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-07 17:16 · Linux · Python 3.10.12 · quick
+Run: 2026-12-07 17:40 · Linux · Python 3.10.12 · quick
 
-**198/198 passed**
+**205/205 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 15.5 ms each |
-| timer push round-trip (app → server) | 1.0 ms avg |
-| bubble button render (cached after first) | 88 ms |
-| load /api/sync | 1314 req/s · p50 11.6 ms · p95 36.2 · p99 81.8 · errors 0 |
-| load heavy pages | 315 req/s · p50 22.4 ms · p95 69.8 · errors 0 |
+| ES256 verify (pure Python) | 14.7 ms each |
+| timer push round-trip (app → server) | 0.8 ms avg |
+| bubble button render (cached after first) | 98 ms |
+| load /api/sync | 1460 req/s · p50 12.7 ms · p95 15.5 · p99 17.7 · errors 0 |
+| load heavy pages | 276 req/s · p50 25.4 ms · p95 84.7 · errors 0 |
 | page load | 161 KB in 1.2 ms |
-| stress burst (150 parallel) | 1000 req · 754 req/s · p99 1132 ms · max 1153 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3456 requests · errors 0 · memory 32→33 MB |
+| stress burst (150 parallel) | 1000 req · 435 req/s · p99 2080 ms · max 2107 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3501 requests · errors 0 · memory 31→32 MB |
 
 ## 1 · Unit
 
@@ -48,6 +48,9 @@ Run: 2026-12-07 17:16 · Linux · Python 3.10.12 · quick
 - ✅ 🫧 click while bubble is alive → no relaunch, card shown
 - ✅ widget_error(): old errors before the last start are ignored
 - ✅ widget_error(): a new error after start is reported
+- ✅ toast XML: valid, text escaped, sticky = reminder with Open/Dismiss
+- ✅ toast XML: normal toast has no buttons and opens the app on click
+- ✅ no Windows → no native toasts (app falls back to browser notifications)
 - ✅ today_agenda() / parse_tips() survive empty data
 
 ## 2 · API
@@ -105,6 +108,10 @@ Run: 2026-12-07 17:16 · Linux · Python 3.10.12 · quick
 - ✅ bad key / bad date / bad step rejected
 - ✅ agenda ticks need sign-in
 - ✅ bubble learns how long since an app window talked to the server
+- ✅ session tells the page whether native notifications are available
+- ✅ POST /api/notify answers (ok=false off Windows / in test copies)
+- ✅ /api/notify needs sign-in
+- ✅ /api/version says whether an app window is open (notification click reuses it)
 - ✅ logout ends the session
 
 ## 3 · Security

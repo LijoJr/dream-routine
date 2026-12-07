@@ -144,7 +144,47 @@ class Splash:
             self.root.destroy()
 
 
+def bring_front(page=""):
+    """A notification was clicked: show the existing Dream Routine window instead of opening a second one."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        found = []
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def each(hwnd, _):
+            n = u.GetWindowTextLengthW(hwnd)
+            if n and u.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(hwnd, buf, n + 1)
+                if "Dream Routine" in buf.value and "Focus timer" not in buf.value:
+                    found.append(hwnd)
+            return True
+        u.EnumWindows(proto(each), 0)
+        for hwnd in found[:1]:
+            if u.IsIconic(hwnd):
+                u.ShowWindow(hwnd, 9)
+            u.keybd_event(0x12, 0, 0, 0)
+            u.keybd_event(0x12, 0, 2, 0)
+            u.SetForegroundWindow(hwnd)
+        if page == "focus":  # ask the open app to switch to the Focus page
+            tok = open(os.path.join(APP, "config", "widget.token"), encoding="utf-8").read().strip()
+            req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/widget/cmd", data=b'{"cmd": "focuspage"}', method="POST",
+                                         headers={"Content-Type": "application/json", "X-Widget-Token": tok, "Host": f"localhost:{PORT}"})
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=2).read()
+        return bool(found)
+    except Exception as e:
+        log(f"bring to front failed: {e}")
+        return False
+
+
 def main():
+    if "--focus" in sys.argv:  # opened from a notification (dreamroutine:<page>)
+        page = (sys.argv[-1].split(":", 1)[-1].strip("/") if sys.argv[-1].startswith("dreamroutine:") else "")
+        v = version()
+        if v and v.get("window") and not v.get("update") and bring_front(page):
+            return
     v = version()
     splash = None
     if v is None or v.get("update"):

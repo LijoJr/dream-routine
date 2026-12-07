@@ -1012,13 +1012,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                    "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}),
                                   "application/manifest+json")
             if p == "/api/version":  # the launcher asks this before opening the window
-                return self._json({"version": APP_VERSION, "update": code_changed()})
+                return self._json({"version": APP_VERSION, "update": code_changed(),
+                                   "window": time.time() - ACTIVITY["t"] < 20})
             if p == "/api/ping":
                 return self._json({"ok": True})
             if p == "/api/session":
                 u = self._user()
                 st = load_settings()
-                return self._json({"authed": bool(u), "user": u or "", "setup_needed": not auth_exists(),
+                return self._json({"authed": bool(u), "user": u or "", "setup_needed": not auth_exists(), "native_toasts": TOAST["ok"],
                                    "fingerprint": bool(wa_load().get("creds")),
                                    "look": {"theme": st["theme"], "accent": st["accent"], "accent2": st["accent2"]}})
             if p == "/api/widget/state":
@@ -1172,6 +1173,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if p == "/api/restart":
                 threading.Thread(target=restart_server, daemon=True).start()
                 return self._json({"ok": True})
+            if p == "/api/notify":
+                if b.get("clear"):
+                    return self._json({"ok": clear_toasts(str(b.get("clear")))})
+                ok = show_toast(str(b.get("title", "Dream Routine")), str(b.get("body", "")), bool(b.get("sticky")),
+                                str(b.get("tag", "")), str(b.get("group", "dr")), str(b.get("page", "today")))
+                return self._json({"ok": ok})
             if p == "/api/widget/launch":
                 return self._json(request_widget_launch())
             if p == "/api/widget/stop":
@@ -1629,11 +1636,14 @@ function confetti(){const cols=[getComputedStyle(document.documentElement).getPr
    opts: {title, icon, action:{label, fn}} */
 function notify(msg,opts){opts=opts||{};const title=opts.title||'Dream Routine';
   toast('🔔 '+msg);showPopup(title,msg,opts);
+  if(S&&S.notifications!==false&&STATE.nativeToasts){  /* 🔔 Windows toast from "Dream Routine" (not "localhost") */
+    api('/api/notify',{title,body:msg,sticky:opts.sticky!==false,tag:'dr'+Date.now(),group:opts.phase?'phase':'dr',page:STATE.view||'today'}).catch(()=>{});if(opts.phase)STATE.phaseToasts=true;return;}
   if(S&&S.notifications!==false&&'Notification' in window&&Notification.permission==='granted'){
     try{const n=new Notification(title,{body:msg,requireInteraction:opts.sticky!==false,tag:'dr-'+title,renotify:true,silent:false});
       n.onclick=()=>{try{window.focus();}catch(e){}n.close();};if(opts.phase)(STATE.phaseNotes=STATE.phaseNotes||[]).push(n);}catch(e){}}}
 /* a timer alert is only true until the timer moves on: starting/skipping closes the old popup + Windows notifications */
 function clearPhaseAlerts(){(STATE.phaseNotes||[]).forEach(n=>{try{n.close();}catch(e){}});STATE.phaseNotes=[];
+  if(STATE.nativeToasts&&STATE.phaseToasts){STATE.phaseToasts=false;api('/api/notify',{clear:'phase'}).catch(()=>{});}
   const box=$('#drpop');if(box&&box.dataset.kind==='phase')box.hidden=true;}
 function showPopup(title,msg,opts){
   let box=$('#drpop');if(!box){box=document.createElement('div');box.id='drpop';document.body.appendChild(box);}
@@ -1757,6 +1767,7 @@ async function boot(){
   if(s.look)applyTheme(s.look);
   if(s.setup_needed)return showAuth('setup');
   if(!s.authed)return showAuth('login',s.fingerprint);
+  STATE.nativeToasts=!!s.native_toasts;
   $('#auth').hidden=true;$('#app').hidden=false;$('#who').textContent=s.user;$('#whoav').textContent=(s.user||'?')[0].toUpperCase();
   S=await api('/api/settings');applyTheme();try{localStorage.setItem('dr_name',S.name||'');}catch(e){}
   askNotifyPermission();
@@ -2042,7 +2053,8 @@ function distracted(){T.distractions=(T.distractions||0)+1;tsave();const d=$('#d
   let c=$('#qcard');if(!c){c=document.createElement('div');c.id='qcard';document.body.appendChild(c);}
   c.innerHTML=`<div class="qicon">💥</div><div class="qtext">${mdi(q)}</div><div class="qmeta">Distraction #${T.distractions} this session · back to it 💪</div>`;
   c.classList.remove('show');void c.offsetWidth;c.classList.add('show');clearTimeout(STATE.qT);STATE.qT=setTimeout(()=>c.classList.remove('show'),6000);
-  if(document.hidden&&'Notification' in window&&Notification.permission==='granted'){try{new Notification('💥 Back to it',{body:q,tag:'dr-quote'});}catch(e){}}}
+  if(document.hidden){if(STATE.nativeToasts)api('/api/notify',{title:'💥 Back to it',body:q,page:'focus'}).catch(()=>{});
+    else if('Notification' in window&&Notification.permission==='granted'){try{new Notification('💥 Back to it',{body:q,tag:'dr-quote'});}catch(e){}}}}
 async function recordSession(minutes,mode){
   minutes=Math.round(minutes);if(minutes<1)return;
   try{await api('/api/sessions',{action:'add',date:T.startDate||ld(new Date()),start:T.startClock||hhmm(new Date()),minutes,label:T.label||'',distractions:T.distractions||0,note:T.note||'',mode});}
@@ -2856,6 +2868,87 @@ def widget_error():
     return bad[-1][20:] if bad else ""
 
 
+# 🔔 native Windows notifications from "Dream Routine" (not "localhost via Microsoft Edge")
+AUMID = "DreamRoutine.App"
+TOAST = {"ok": False}
+
+
+def register_app_identity():
+    """Windows: register the app's name + icon for notifications (HKCU, no admin) and the dreamroutine: link
+    that a click on a notification uses to bring the app to the front. Safe to run on every start."""
+    if os.name != "nt":
+        return False
+    try:
+        import shutil, sys, winreg
+        local = os.path.join(os.environ.get("LOCALAPPDATA", APP_DIR), "DreamRoutine")
+        os.makedirs(local, exist_ok=True)
+        png = os.path.join(local, "dream.png")
+        shutil.copyfile(os.path.join(APP_DIR, "assets", "icon-256.png"), png)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{AUMID}") as k:
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Dream Routine")
+            winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, png)
+            winreg.SetValueEx(k, "IconBackgroundColor", 0, winreg.REG_SZ, "FF5E5CE6")
+        exe = sys.executable
+        w = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        exe = w if os.path.exists(w) else exe
+        launcher = os.path.join(APP_DIR, "tools", "launcher.pyw")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\dreamroutine") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Dream Routine")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\dreamroutine\shell\open\command") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{exe}" "{launcher}" --focus "%1"')
+        TOAST["ok"] = True
+        return True
+    except Exception as e:
+        print(f"notification identity not registered: {e}")
+        return False
+
+
+def _ps(script):
+    import base64 as _b, subprocess
+    enc = _b.b64encode(script.encode("utf-16-le")).decode()
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+                   capture_output=True, timeout=20, creationflags=0x08000000)
+
+
+_PS_HEAD = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null;")
+
+
+def toast_xml(title, body, sticky, page):
+    from xml.sax.saxutils import escape, quoteattr
+    scen = ' scenario="reminder"' if sticky else ""
+    acts = ('<actions><action content="Open" arguments="dreamroutine:' + page + '" activationType="protocol"/>'
+            '<action content="Dismiss" arguments="dismiss" activationType="system"/></actions>') if sticky else ""
+    return (f'<toast{scen} launch={quoteattr("dreamroutine:" + page)} activationType="protocol">'
+            f'<visual><binding template="ToastGeneric"><text>{escape(title)[:120]}</text><text>{escape(body)[:400]}</text>'
+            f'</binding></visual><audio src="ms-winsoundevent:Notification.Reminder"/>{acts}</toast>')
+
+
+def show_toast(title, body, sticky=False, tag="", group="dr", page="today"):
+    """Show a Windows toast as 'Dream Routine' in a background thread (PowerShell + WinRT, built into Windows)."""
+    if not TOAST["ok"]:
+        return False
+    xml = toast_xml(title, body, sticky, page).replace("'", "''")
+    tag = re.sub(r"[^A-Za-z0-9_-]", "", tag)[:60] or "dr"
+    group = re.sub(r"[^A-Za-z0-9_-]", "", group)[:30] or "dr"
+    script = (_PS_HEAD + f"$x=New-Object Windows.Data.Xml.Dom.XmlDocument;$x.LoadXml('{xml}');"
+              f"$t=New-Object Windows.UI.Notifications.ToastNotification $x;$t.Tag='{tag}';$t.Group='{group}';"
+              f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{AUMID}').Show($t)")
+    threading.Thread(target=_ps, args=(script,), daemon=True).start()
+    return True
+
+
+def clear_toasts(group):
+    """Remove our earlier toasts of one group from the notification centre (e.g. old timer alerts)."""
+    if not TOAST["ok"]:
+        return False
+    group = re.sub(r"[^A-Za-z0-9_-]", "", group)[:30] or "dr"
+    script = _PS_HEAD + f"[Windows.UI.Notifications.ToastNotificationManager]::History.RemoveGroup('{group}','{AUMID}')"
+    threading.Thread(target=_ps, args=(script,), daemon=True).start()
+    return True
+
+
 def launch_widget():
     """(Re)start the desktop bubble (Windows: pythonw, no console): stops any old copy first."""
     import subprocess, sys
@@ -2910,6 +3003,8 @@ if __name__ == "__main__":
             pass
     seed_starter()
     take_handoff()
+    if PORT == 8788:  # test copies on other ports never touch the Windows registry
+        register_app_identity()
     if os.name == "nt" and "--wait" not in sys.argv and PORT == 8788:  # test copies (other ports) never touch the real app
         stop_other_servers()  # a normal start always replaces old copies (they would answer with an old token)
     if os.name == "nt":
