@@ -1818,6 +1818,7 @@ async function tick(){
       const prevRefresh=S.refresh_seconds;S=await api('/api/settings');applyTheme();STATE.blocks=(await api('/api/schedule')).blocks;
       if(S.refresh_seconds!==prevRefresh){STATE.fp=r.fp;return startLoops();}
       toast('↻ Synced latest changes');if(!STATE.editing)go(STATE.view,true);}
+    if(r.version){if(!STATE.ver)STATE.ver=r.version;else if(r.version!==STATE.ver&&!STATE.editing){location.reload();return;}}  /* another window restarted the app → this one reloads too */
     if(r.update&&!STATE.updShown){STATE.updShown=true;updateBanner();}
     STATE.fp=r.fp;$('#sync').innerHTML='<span class="dot ok"></span>Synced <span id="synclbl">just now</span>';
   }catch(e){if(e.message!=='signed out')$('#sync').innerHTML='<span class="dot bad"></span>Offline — retrying';}

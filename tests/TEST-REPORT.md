@@ -1,6 +1,6 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-09 18:29 · Linux · Python 3.10.12 · quick
+Run: 2026-12-09 19:05 · Linux · Python 3.10.12 · quick
 
 **217/217 passed**
 
@@ -8,14 +8,14 @@ Run: 2026-12-09 18:29 · Linux · Python 3.10.12 · quick
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 14.9 ms each |
-| timer push round-trip (app → server) | 0.7 ms avg |
-| bubble button render (cached after first) | 102 ms |
-| load /api/sync | 1677 req/s · p50 10.8 ms · p95 13.9 · p99 14.8 · errors 0 |
-| load heavy pages | 291 req/s · p50 27.7 ms · p95 75.5 · errors 0 |
-| page load | 166 KB in 1.4 ms |
-| stress burst (150 parallel) | 1000 req · 752 req/s · p99 1157 ms · max 1171 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3420 requests · errors 0 · memory 33→33 MB |
+| ES256 verify (pure Python) | 15.7 ms each |
+| timer push round-trip (app → server) | 0.9 ms avg |
+| bubble button render (cached after first) | 131 ms |
+| load /api/sync | 803 req/s · p50 17.0 ms · p95 109.6 · p99 174.6 · errors 0 |
+| load heavy pages | 283 req/s · p50 27.1 ms · p95 75.0 · errors 0 |
+| page load | 167 KB in 1.0 ms |
+| stress burst (150 parallel) | 1000 req · 780 req/s · p99 1073 ms · max 1097 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3009 requests · errors 0 · memory 32→32 MB |
 
 ## 1 · Unit
 

@@ -42,6 +42,9 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.4.1 — 2026-12-09
+- fix: with two app windows open, restarting in one now reloads the other too (it notices the new version on its next sync), so no window keeps running old page code. A window you're typing in waits until you finish
+
 ## v4.4.0 — 2026-12-09
 - feat: ⚙️ Settings → "🖥️ App & bubble": 🫧 start the bubble with the app (on by default), choose the countdown-alert minutes (30/20/15/10/5/3/2/1), break 1-min alert on/off, alert chime on/off
 - fix: 🫧 the bubble closes ~5 s after the last app window closes (was 90 s, with buttons that did nothing); a reload/restart doesn't close it
