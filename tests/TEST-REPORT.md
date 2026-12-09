@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-07 17:40 · Linux · Python 3.10.12 · quick
+Run: 2026-12-09 18:29 · Linux · Python 3.10.12 · quick
 
-**205/205 passed**
+**217/217 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 14.7 ms each |
-| timer push round-trip (app → server) | 0.8 ms avg |
-| bubble button render (cached after first) | 98 ms |
-| load /api/sync | 1460 req/s · p50 12.7 ms · p95 15.5 · p99 17.7 · errors 0 |
-| load heavy pages | 276 req/s · p50 25.4 ms · p95 84.7 · errors 0 |
-| page load | 161 KB in 1.2 ms |
-| stress burst (150 parallel) | 1000 req · 435 req/s · p99 2080 ms · max 2107 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3501 requests · errors 0 · memory 31→32 MB |
+| ES256 verify (pure Python) | 14.9 ms each |
+| timer push round-trip (app → server) | 0.7 ms avg |
+| bubble button render (cached after first) | 102 ms |
+| load /api/sync | 1677 req/s · p50 10.8 ms · p95 13.9 · p99 14.8 · errors 0 |
+| load heavy pages | 291 req/s · p50 27.7 ms · p95 75.5 · errors 0 |
+| page load | 166 KB in 1.4 ms |
+| stress burst (150 parallel) | 1000 req · 752 req/s · p99 1157 ms · max 1171 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3420 requests · errors 0 · memory 33→33 MB |
 
 ## 1 · Unit
 
@@ -112,6 +112,13 @@ Run: 2026-12-07 17:40 · Linux · Python 3.10.12 · quick
 - ✅ POST /api/notify answers (ok=false off Windows / in test copies)
 - ✅ /api/notify needs sign-in
 - ✅ /api/version says whether an app window is open (notification click reuses it)
+- ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
+- ✅ app settings save; alert minutes cleaned (1–30, sorted, junk dropped)
+- ✅ icons served in 16…512 px (crisp taskbar icon)
+- ✅ manifest lists all icon sizes
+- ✅ bye → not closed yet (a reload pings again within seconds)
+- ✅ bye + 4 s of silence → bubble told the app is closed
+- ✅ app talks again → not closed
 - ✅ logout ends the session
 
 ## 3 · Security
@@ -234,6 +241,11 @@ Run: 2026-12-07 17:40 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ ✅ ticking a step updates the count
 - ✅ 🖥️ ✅ tick + remark saved on the server
 - ✅ 🖥️ ✅ Mark all done ticks every step
+- ✅ 🖥️ 🧠 quiz shows ← Previous (disabled on Q1), 🤷 Don't know and Skip
+- ✅ 🖥️ 🤷 Don't know reveals the right answer and moves the button to Next
+- ✅ 🖥️ Next goes to question 2
+- ✅ 🖥️ ← Previous goes back and shows the earlier answer
+- ✅ 🖥️ 🔔 schedule alert fires once, not again after a reload / in a second window
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

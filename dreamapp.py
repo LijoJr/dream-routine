@@ -49,6 +49,7 @@ DEFAULT_SETTINGS = {
     "milestones": [
         {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
     ],
+    "app": {"bubble_autostart": True, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
     "reminders": [
         {"label": "Log your day", "time": "21:20", "days": "daily"},
         {"label": "Sunday weekly review", "time": "18:00", "days": "sun"},
@@ -536,7 +537,7 @@ def load_settings():
         if isinstance(cur, dict):
             for k, v in cur.items():
                 if k in s:
-                    s[k] = v
+                    s[k] = dict(s[k], **v) if isinstance(s[k], dict) and isinstance(v, dict) and k == "app" else v
     except Exception:
         pass
     return s
@@ -580,6 +581,10 @@ def clean_settings(b):
             raise ValueError("study targets must be 0–12 hours")
         s["targets"][k] = v
     s["timer"] = clean_timer(b.get("timer"))
+    a, d = b.get("app") if isinstance(b.get("app"), dict) else {}, DEFAULT_SETTINGS["app"]
+    marks = sorted({int(x) for x in a.get("alerts_focus", d["alerts_focus"]) if str(x).isdigit() and 1 <= int(x) <= 30}, reverse=True)[:5]
+    s["app"] = {"bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])), "alerts_focus": marks,
+                "alert_break": bool(a.get("alert_break", d["alert_break"])), "alert_sound": bool(a.get("alert_sound", d["alert_sound"]))}
     s["milestones"] = []
     for m in b.get("milestones", [])[:12]:
         label, date = str(m.get("label", "")).strip()[:60], str(m.get("date", ""))
@@ -987,7 +992,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.headers.get("Host", "") in ALLOWED_HOSTS
 
     def _seen(self):
-        if not self.path.startswith(("/api/widget/", "/api/version")):
+        if not self.path.startswith(("/api/widget/", "/api/version", "/api/bye")):
             ACTIVITY["t"] = time.time()
 
     def do_GET(self):
@@ -1000,22 +1005,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             p = url.path
             if p == "/":
                 return self._send(200, PAGE, "text/html; charset=utf-8")
-            if p in ("/icon.png", "/favicon.ico"):
+            m_ic = re.match(r"^/icon(?:-(\d+))?\.png$", p)
+            if m_ic or p == "/favicon.ico":
+                size = m_ic.group(1) if m_ic and m_ic.group(1) else "256"
+                if size not in ("16", "24", "32", "48", "64", "96", "128", "192", "256", "512"):
+                    return self._send(404, "no such size")
                 try:
-                    with open(os.path.join(APP_DIR, "assets", "icon-256.png"), "rb") as f:
+                    with open(os.path.join(APP_DIR, "assets", f"icon-{size}.png"), "rb") as f:
                         return self._send(200, f.read(), "image/png")
                 except OSError:
                     return self._send(404, "no icon")
             if p == "/manifest.webmanifest":
                 return self._send(200, json.dumps({"name": "Dream Routine", "short_name": "Dream Routine", "start_url": "/",
                                                    "display": "standalone", "background_color": "#1e1e1e", "theme_color": "#5e5ce6",
-                                                   "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}),
+                                                   "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}
+                                                             for n in (16, 24, 32, 48, 64, 96, 128, 192, 256, 512)]}),
                                   "application/manifest+json")
             if p == "/api/version":  # the launcher asks this before opening the window
                 return self._json({"version": APP_VERSION, "update": code_changed(),
                                    "window": time.time() - ACTIVITY["t"] < 20})
             if p == "/api/ping":
                 return self._json({"ok": True})
+
             if p == "/api/session":
                 u = self._user()
                 st = load_settings()
@@ -1029,8 +1040,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     WIDGET["seen"] = time.time()
                 with LOCK:
                     show, WIDGET["show"] = WIDGET.get("show", False), False
+                bye = ACTIVITY.get("bye", 0)
                 return self._json({"state": WIDGET["state"], "now": time.time() * 1000, "show": show,
-                                   "browser_age": round(time.time() - ACTIVITY["t"], 1)})
+                                   "browser_age": round(time.time() - ACTIVITY["t"], 1),
+                                   "app_closed": bool(bye and bye > ACTIVITY["t"] and time.time() - bye > 4)})
             if not self._user():
                 return self._send(401, "sign in required")
             if p == "/api/settings":
@@ -1134,6 +1147,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.8)
                 return self._send(401, "Wrong username or password")
 
+            if p == "/api/bye":  # an app window is closing (or reloading — it pings again within a second if so)
+                ACTIVITY["bye"] = time.time()
+                return self._json({"ok": True})
             if p == "/api/webauthn/login/options":
                 creds = wa_load().get("creds", [])
                 if not creds:
@@ -1277,7 +1293,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 PAGE = r"""<!DOCTYPE html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Dream Routine</title>
-<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5e5ce6"><text y='.9em' font-size='90'>🌙</text></svg>">
+<link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png"><link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png"><link rel="icon" type="image/png" sizes="48x48" href="/icon-48.png"><link rel="icon" type="image/png" sizes="96x96" href="/icon-96.png"><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5e5ce6"><text y='.9em' font-size='90'>🌙</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <style>
@@ -1486,6 +1502,12 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .hc-time{background:rgba(10,132,255,.22);color:#64a8ff}.hc-dur{background:rgba(255,159,10,.2);color:#ffb340}
 .hc-speed{background:rgba(191,90,242,.22);color:#d18cff}.hc-log{background:rgba(48,209,88,.18);color:#30d158}
 .hc-log code{background:transparent;color:inherit}
+.qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
+.qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
+.qnav{justify-content:space-between;margin-top:14px}.qnav #next{margin-left:auto}
+.swrow{display:flex;gap:10px;align-items:center;margin:8px 0;cursor:pointer}.swrow input{width:18px;height:18px;accent-color:var(--acc)}
+.chipck{cursor:pointer}.chipck input{display:none}.chipck span{display:inline-block;padding:5px 11px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;font-weight:600}
+.chipck input:checked+span{background:var(--acc);color:#fff;border-color:var(--acc)}
 .agstep{display:flex;gap:10px;align-items:flex-start}.agtxt{flex:1}
 .agck{position:relative;flex:none;cursor:pointer;margin-top:1px}.agck input{position:absolute;opacity:0;width:0;height:0}
 .agbox{display:grid;place-items:center;width:20px;height:20px;border-radius:6px;border:2px solid var(--line2);background:var(--field);transition:all .15s}
@@ -1773,7 +1795,7 @@ async function boot(){
   askNotifyPermission();
   STATE.blocks=(await api('/api/schedule')).blocks;
   try{STATE.tips=await api('/api/tips');}catch(e){STATE.tips=[];}
-  try{if(localStorage.getItem('dr_bubble')==='1')launchBubble(true);}catch(e){}
+  if(!S.app||S.app.bubble_autostart!==false)launchBubble(true);  /* Settings → App & bubble → "Start the bubble with the app" */
   setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
@@ -1784,6 +1806,7 @@ async function boot(){
 }
 
 /* ---------- sync + schedule loop ---------- */
+window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/bye',new Blob(['{}'],{type:'application/json'}));}catch(e){}});
 function startLoops(){STATE.loops.forEach(clearInterval);STATE.loops=[setInterval(tick,(S.refresh_seconds||10)*1000)];
   /* 1-second clock from a Web Worker: keeps the timer, alerts and the desktop bubble live while the window is minimized */
   try{if(STATE.wk)STATE.wk.terminate();STATE.wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),500)'],{type:'text/javascript'})));STATE.wk.onmessage=()=>clock();}
@@ -1818,7 +1841,8 @@ function clock(){
 }
 function checkSchedule(){
   if(!S)return;const sc=scheduleNow(),key0=new Date().toDateString();
-  sc.items.forEach(i=>{if(i.start===sc.mins){const k=key0+'|'+i.start+'|'+i.label;if(!STATE.fired[k]){STATE.fired[k]=1;beep();notify((i.kind==='block'?'Starting now: ':'Reminder: ')+i.label,{title:i.kind==='block'?'Next on your schedule':'Reminder',icon:i.kind==='block'?'📅':'⏰'});}}});
+  sc.items.forEach(i=>{if(i.start===sc.mins){const k=key0+'|'+i.start+'|'+i.label;let shared='';try{shared=localStorage.getItem('dr_fired')||'';}catch(e){}
+      if(!STATE.fired[k]&&shared!==k){STATE.fired[k]=1;try{localStorage.setItem('dr_fired',k);}catch(e){}  /* one alert even with two windows / after a reload */beep();notify((i.kind==='block'?'Starting now: ':'Reminder: ')+i.label,{title:i.kind==='block'?'Next on your schedule':'Reminder',icon:i.kind==='block'?'📅':'⏰'});}}});
 }
 
 /* ---------- navigation ---------- */
@@ -2028,7 +2052,7 @@ function beep(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContex
 /* ⏰ countdown alerts (his ask, Dec 7): focus → 10, 5 and 1 min left; break → 1 min left. Each = ~2 s chime + popup + Windows notification + bubble wiggle */
 function timeAlerts(){
   if(T.mode!=='timer'||!T.running||T.waiting||!timerActive())return;
-  const rem=remaining(),marks=T.phase==='work'?[10,5,1]:[1];T.warned=T.warned||[];
+  const ap=S.app||{},rem=remaining(),marks=T.phase==='work'?(ap.alerts_focus||[10,5,1]):(ap.alert_break===false?[]:[1]);T.warned=T.warned||[];
   for(const mk of marks){
     if(rem<=mk*60&&rem>mk*60-30&&phaseLen()>mk*60+30&&!T.warned.includes(mk)){
       T.warned.push(mk);T.alertAt=Date.now();tsave();alarm5();
@@ -2037,7 +2061,7 @@ function timeAlerts(){
       else notify(`Break ends in 1 minute — get back to your desk.`,{title:'☕ 1 minute of break left',icon:'☕',phase:true,sticky:false});
       refreshFocusViews();updFloat(true);break;}}}
 /* ⏳ alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
-function alarm5(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
+function alarm5(){if(!S||!S.timer.sound||(S.app&&S.app.alert_sound===false))return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
   for(let i=0;i<6;i++){const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=i%2?1046:784;o.connect(g);g.connect(a.destination);
     const s=a.currentTime+i*0.33;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.3,s+.03);g.gain.exponentialRampToValueAtTime(.0001,s+.3);o.start(s);o.stop(s+.32);}}catch(e){}}
 /* 💥 "Hit me when distracted": a different quote every time (from tips.md "When distracted", else the built-in list) */
@@ -2273,7 +2297,7 @@ async function vFocus(m){
    <div class="row between" style="margin-top:0"><h1 class="page">Focus</h1><div class="pill glass">${(doneMin/60).toFixed(1)} / ${tgt} h today</div></div>
    <div class="row center"><div class="seg" style="width:270px"><button data-mode="timer" class="${!sw?'on':''}">Timer</button><button data-mode="stopwatch" class="${sw?'on':''}">Stopwatch</button></div></div>
    <div class="row center"><span class="lbl">Label</span><select id="flabel" style="min-width:160px"><option value="">Unlabelled</option>${labels.map(l=>`<option ${l===T.label?'selected':''}>${esc(l)}</option>`).join('')}<option value="__new">＋ New label…</option></select>
-    <input id="fnote" style="min-width:280px" placeholder="Comment / note…" value="${esc(T.note)}"></div>
+    <input id="fnote" style="min-width:280px" placeholder="📝 Session note (optional) — what you'll work on, e.g. lessons 113–120. Saved with this session in Statistics" title="Saved with the session; shows in Statistics and Today's sessions" value="${esc(T.note)}"></div>
    <div class="lbl center" style="margin-top:6px">Beat distractions!</div>
    <div class="bigwrap"><svg width="300" height="300" viewBox="0 0 300 300"><circle cx="150" cy="150" r="136" class="ringbg" style="stroke-width:8"/>
      <circle id="bigring" data-c="${circ}" cx="150" cy="150" r="136" fill="none" stroke="${T.phase==='break'||T.phase==='long'?'var(--ok)':'var(--acc)'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 150 150)"/></svg>
@@ -2555,26 +2579,37 @@ async function vQuiz(m){
   m.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>runQuiz(m,list[+el.dataset.k].rel));
 }
 async function runQuiz(m,rel){
-  const qz=await api('/api/quiz?path='+encodeURIComponent(rel));let i=0,score=0;const missed=[];STATE.editing=true;
+  /* one question at a time with instant feedback; ← Previous to look back, 🤷 Don't know = counted as missed (it is a gap), answer shown */
+  const qz=await api('/api/quiz?path='+encodeURIComponent(rel));let i=0;const ans=[];STATE.editing=true;
+  const finish=()=>{const n=qz.questions.length;let score=0;const missed=[];
+    qz.questions.forEach((q,j)=>{const a=ans[j];if(a!==undefined&&a!=='skip'&&q.opts[a].ok)score++;
+      else missed.push({q:q.q,a:q.opts.filter(o=>o.ok).map(o=>o.t).join(' / ')+(q.exp?'\n\n'+q.exp:''),opts:q.opts,exp:q.exp});});
+    STATE.editing=false;const pct=n?score/n:0,skipped=ans.filter(a=>a==='skip').length;
+    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="glass card center" style="padding:30px"><div class="ringwrap">${ring(pct,pct>=.8?'var(--ok)':pct>=.6?'var(--warn)':'var(--bad)',140)}<div class="ringval big">${score}/${n}</div></div>
+     <h2>${pct>=.8?'Exam-ready on this set 🔥':pct>=.6?'Close — review the misses':'Good data — the misses are now flashcards'}</h2>${skipped?`<div class="lbl">🤷 ${skipped} marked "don't know" — counted as missed, so they come back</div>`:''}</div>
+     ${missed.length?'<div class="glass card"><h3>Missed → added to flashcards</h3>'+missed.map(x=>'<div class="logline"><span class="ltxt">'+mdi(x.q)+'</span></div>').join('')+'</div>':''}
+     <div class="row"><button id="again" class="ghost">↺ Retry</button><button id="back">Back to quizzes</button></div></div>`;
+    api('/api/quiz-result',{quiz:rel,score,total:n,missed});if(pct>=.8)confetti();
+    $('#back').onclick=()=>go('quiz');$('#again').onclick=()=>runQuiz(m,rel);};
   const draw=()=>{
-    const n=qz.questions.length;
-    if(i>=n){STATE.editing=false;const pct=n?score/n:0;
-      m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="glass card center" style="padding:30px"><div class="ringwrap">${ring(pct,pct>=.8?'var(--ok)':pct>=.6?'var(--warn)':'var(--bad)',140)}<div class="ringval big">${score}/${n}</div></div>
-       <h2>${pct>=.8?'Exam-ready on this set 🔥':pct>=.6?'Close — review the misses':'Good data — the misses are now flashcards'}</h2></div>
-       ${missed.length?'<div class="glass card"><h3>Missed → added to flashcards</h3>'+missed.map(x=>'<div class="logline"><span class="ltxt">'+mdi(x.q)+'</span></div>').join('')+'</div>':''}
-       <div class="row"><button id="again" class="ghost">↺ Retry</button><button id="back">Back to quizzes</button></div></div>`;
-      api('/api/quiz-result',{quiz:rel,score,total:n,missed});if(pct>=.8)confetti();
-      $('#back').onclick=()=>go('quiz');$('#again').onclick=()=>runQuiz(m,rel);return;}
-    const q=qz.questions[i];
-    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score}</div><div class="bar"><i style="width:${100*i/n}%"></i></div>
-     <div class="glass card"><div style="font-size:16.5px;line-height:1.6">${md(q.q)}</div><div class="opts">${q.opts.map((o,k)=>`<button class="opt" data-k="${k}"><b>${'ABCDEFG'[k]}.</b> ${mdi(o.t)}</button>`).join('')}</div><div id="exp"></div></div></div>`;
-    const pick=k=>{if(m.querySelector('.opt:disabled'))return;
-      if(q.opts[k].ok)score++;else missed.push({q:q.q,a:q.opts.filter(o=>o.ok).map(o=>o.t).join(' / ')+(q.exp?'\n\n'+q.exp:''),opts:q.opts,exp:q.exp});
-      m.querySelectorAll('.opt').forEach((x,j)=>{x.disabled=true;if(q.opts[j].ok)x.classList.add('right');else if(j===k)x.classList.add('wrong');});
-      $('#exp').innerHTML=(q.exp?'<div class="exp">💡 '+mdi(q.exp)+'</div>':'')+'<button id="next">'+(i+1<n?'Next →':'See score')+' <span class="lbl">(Enter)</span></button>';
-      $('#next').onclick=()=>{i++;draw();};};
+    const n=qz.questions.length;if(i>=n)return finish();
+    const q=qz.questions[i],a=ans[i],done=a!==undefined,score=ans.filter((x,j)=>x!==undefined&&x!=='skip'&&qz.questions[j].opts[x].ok).length,left=n-ans.filter(x=>x!==undefined).length;
+    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score} · ${left} left</div><div class="bar"><i style="width:${100*(n-left)/n}%"></i></div>
+     <div class="qdots">${qz.questions.map((_,j)=>{const x=ans[j];const c=x===undefined?'':x==='skip'?'skip':qz.questions[j].opts[x].ok?'ok':'bad';return `<button class="qdot ${c} ${j===i?'cur':''}" data-j="${j}" title="Question ${j+1}">${j+1}</button>`;}).join('')}</div>
+     <div class="glass card"><div style="font-size:16.5px;line-height:1.6">${md(q.q)}</div><div class="opts">${q.opts.map((o,k)=>`<button class="opt" data-k="${k}"><b>${'ABCDEFG'[k]}.</b> ${mdi(o.t)}</button>`).join('')}</div><div id="exp"></div>
+     <div class="row qnav"><button class="ghost" id="prev" ${i===0?'disabled':''}>← Previous</button>${done?'':'<button class="ghost" id="skip" title="Counts as missed and shows the answer">🤷 Don\'t know</button>'}<button id="next" ${done?'':'class="ghost"'}>${i+1<n?(done?'Next →':'Skip for now →'):(left>(done?0:1)?'Finish anyway':'See score')}</button></div></div></div>`;
+    const reveal=k=>{m.querySelectorAll('.opt').forEach((x,j)=>{x.disabled=true;if(q.opts[j].ok)x.classList.add('right');else if(j===k)x.classList.add('wrong');});
+      $('#exp').innerHTML=(k==='skip'?'<div class="exp">🤷 Marked as don\'t know — the right answer is in green.</div>':'')+(q.exp?'<div class="exp">💡 '+mdi(q.exp)+'</div>':'');};
+    if(done)reveal(a);
+    const pick=k=>{if(ans[i]!==undefined)return;ans[i]=k;draw();};
     m.querySelectorAll('.opt').forEach(b=>b.onclick=()=>pick(+b.dataset.k));
-    document.onkeydown=e=>{const k='abcdefg'.indexOf(e.key.toLowerCase());if(k>=0&&k<q.opts.length)pick(k);else if(e.key==='Enter'&&$('#next'))$('#next').click();else globalKeys(e);};
+    m.querySelectorAll('.qdot').forEach(b=>b.onclick=()=>{i=+b.dataset.j;draw();});
+    $('#prev').onclick=()=>{if(i>0){i--;draw();}};
+    if($('#skip'))$('#skip').onclick=()=>pick('skip');
+    $('#next').onclick=()=>{const nxt=ans.findIndex((x,j)=>j>i&&x===undefined);
+      if(i+1<n&&ans[i]!==undefined&&nxt<0&&ans.filter(x=>x!==undefined).length<n){const first=ans.findIndex(x=>x===undefined);i=first<0?i+1:first;}
+      else if(i+1<n)i++;else{const first=[...Array(n).keys()].find(j=>ans[j]===undefined);if(first!==undefined&&!confirm(`${left} question(s) not answered — they count as missed. Finish anyway?`)){i=first;}else{qz.questions.forEach((_,j)=>{if(ans[j]===undefined)ans[j]='skip';});i=n;}}draw();};
+    document.onkeydown=e=>{const k='abcdefg'.indexOf(e.key.toLowerCase());if(k>=0&&k<q.opts.length)pick(k);else if(e.key==='Enter'||e.key==='ArrowRight')$('#next').click();else if(e.key==='ArrowLeft')$('#prev').click();else if(e.key==='?')$('#skip')&&$('#skip').click();else globalKeys(e);};
   };
   draw();
 }
@@ -2655,6 +2690,13 @@ async function vSettings(m){
        <label class="wide">Desktop notifications<select id="s-not"><option value="1" ${s.notifications?'selected':''}>On</option><option value="0" ${!s.notifications?'selected':''}>Off</option></select></label>
        <label>&nbsp;<button class="ghost" id="s-perm" type="button">Allow</button></label></div>
        <div class="lbl small">Each sync checks for file changes and your schedule, and alerts you when a routine block or reminder starts.</div></div>
+      <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
+       <label class="swrow"><input type="checkbox" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
+       <div class="lbl" style="margin:10px 0 6px">⏰ Countdown alerts in a focus session (minutes left)</div>
+       <div class="row" style="margin:0;gap:8px">${[30,20,15,10,5,3,2,1].map(n=>`<label class="chipck"><input type="checkbox" data-al="${n}" ${((s.app||{}).alerts_focus||[10,5,1]).includes(n)?'checked':''}><span>${n} min</span></label>`).join('')}</div>
+       <label class="swrow"><input type="checkbox" id="s-albr" ${(s.app||{}).alert_break!==false?'checked':''}><span>☕ Alert 1 minute before a break ends</span></label>
+       <label class="swrow"><input type="checkbox" id="s-alsnd" ${(s.app||{}).alert_sound!==false?'checked':''}><span>🔊 Play a 2-second chime with each alert</span></label>
+       <div class="lbl small" style="margin-top:8px">Notifications only come while the app is open (minimised counts). The bubble closes a few seconds after you close the app.</div></div>
       <div class="glass card"><h3>Study targets (hours)</h3><div class="form">
        <label>Weekday<input id="s-tw" type="number" step="0.25" value="${s.targets.weekday}"></label><label>Saturday<input id="s-ts" type="number" step="0.25" value="${s.targets.sat}"></label>
        <label>Sunday<input id="s-tu" type="number" step="0.25" value="${s.targets.sun}"></label><label>Timer sound<select id="s-snd"><option value="1" ${s.timer.sound?'selected':''}>On</option><option value="0" ${!s.timer.sound?'selected':''}>Off</option></select></label></div></div>
@@ -2681,6 +2723,7 @@ async function vSettings(m){
     $('#s-perm').onclick=async()=>{if(!('Notification' in window))return toast('Notifications not supported here','err');const p=await Notification.requestPermission();toast(p==='granted'?'✓ Desktop notifications enabled':'Notifications blocked — allow them in the browser settings',p==='granted'?'':'err');};
     const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
       s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
+      s.app={bubble_autostart:$('#s-bub').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
       s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value}));
       s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
     $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};

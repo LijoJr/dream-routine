@@ -42,6 +42,15 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.4.0 — 2026-12-09
+- feat: ⚙️ Settings → "🖥️ App & bubble": 🫧 start the bubble with the app (on by default), choose the countdown-alert minutes (30/20/15/10/5/3/2/1), break 1-min alert on/off, alert chime on/off
+- fix: 🫧 the bubble closes ~5 s after the last app window closes (was 90 s, with buttons that did nothing); a reload/restart doesn't close it
+- fix: 🔔 the same notification twice — opening Dream Routine from the Start menu / a notification while it was already open started a second window, and both fired the alert. Now the open window is brought to the front, and an alert fires once across windows and reloads
+- fix: 🖼️ blurry taskbar icon — the app now serves its icon in 16–512 px (favicon + manifest), so Windows doesn't upscale a tiny one
+- feat: 🧠 quiz: ← Previous, 🤷 Don't know (counts as missed, shows the answer), "Skip for now →", question dots to jump around, Finish asks about unanswered ones; ← → keys
+- style: the Focus "Comment / note" field now says what it's for: an optional session note saved with the session in Statistics
+- test: 217 checks
+
 ## v4.3.0 — 2026-12-07
 - feat: 🔔 notifications now come from **"Dream Routine"** with the moon icon instead of "localhost via Microsoft Edge": the app registers its name + icon for Windows notifications (current user only, no admin) and sends native Windows toasts
 - feat: timer alerts are "reminder" toasts that stay on screen with **Open** / **Dismiss**; clicking any notification brings the open Dream Routine window to the front (Focus alerts open the Focus page) instead of opening a second window (`dreamroutine:` link → launcher `--focus`)

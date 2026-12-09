@@ -346,6 +346,33 @@ def api(S):
     st, body, _ = anon.get("/api/version")
     check(S, "/api/version says whether an app window is open (notification click reuses it)", "window" in json.loads(body))
 
+    M.write(M.A("quizzes/ui-set1.md"), "# UI quiz\n\n## Q1. One?\n- [x] yes\n- [ ] no\n> because\n\n## Q2. Two?\n- [ ] a\n- [x] b\n\n## Q3. Three?\n- [x] c\n- [ ] d\n")
+    # 🖥️ App & bubble settings
+    st, body, _ = ADMIN.get("/api/settings")
+    s0 = json.loads(body)
+    check(S, "settings have an App & bubble section (bubble on at start, alerts 10/5/1)", s0.get("app", {}).get("bubble_autostart") is True and s0["app"]["alerts_focus"] == [10, 5, 1], str(s0.get("app")))
+    s1 = dict(s0, app={"bubble_autostart": False, "alerts_focus": [1, 15, 99, "x", 5], "alert_break": False, "alert_sound": True})
+    st, body, _ = ADMIN.post("/api/settings", s1)
+    a = json.loads(body).get("app", {})
+    check(S, "app settings save; alert minutes cleaned (1–30, sorted, junk dropped)", a.get("bubble_autostart") is False and a.get("alerts_focus") == [15, 5, 1] and a.get("alert_break") is False, str(a))
+    ADMIN.post("/api/settings", s0)
+    # 🖼️ crisp icons in every size
+    sizes_ok = all(anon.get(f"/icon-{n}.png")[1][:4] == b"\x89PNG" for n in (16, 32, 48, 192, 512))
+    check(S, "icons served in 16…512 px (crisp taskbar icon)", sizes_ok and anon.get("/icon-999.png")[0] == 404)
+    man = json.loads(anon.get("/manifest.webmanifest")[1])
+    check(S, "manifest lists all icon sizes", len(man["icons"]) >= 8)
+    # 🫧 bubble closes right after the app window closes
+    tok = M.read(M.A("config/widget.token")).strip()
+    anon.post("/api/bye", {})
+    j1 = json.loads(ADMIN.get("/api/widget/state", headers={"X-Widget-Token": tok})[1])
+    check(S, "bye → not closed yet (a reload pings again within seconds)", j1.get("app_closed") is False)
+    time.sleep(4.6)
+    j2 = json.loads(anon.get("/api/widget/state", headers={"X-Widget-Token": tok})[1])
+    check(S, "bye + 4 s of silence → bubble told the app is closed", j2.get("app_closed") is True, str(j2)[:160])
+    ADMIN.get("/api/sync")
+    j3 = json.loads(anon.get("/api/widget/state", headers={"X-Widget-Token": tok})[1])
+    check(S, "app talks again → not closed", j3.get("app_closed") is False)
+
     # logout
     c = Client()
     c.post("/api/login", {"user": "tester", "password": PW})

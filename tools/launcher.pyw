@@ -186,6 +186,9 @@ def main():
         if v and v.get("window") and not v.get("update") and bring_front(page):
             return
     v = version()
+    if v and v.get("window") and not v.get("update") and bring_front():  # already open → show it, never a second window
+        push_in_background()
+        return
     splash = None
     if v is None or v.get("update"):
         splash = Splash()

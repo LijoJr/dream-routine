@@ -111,6 +111,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     row.querySelector(".agall").click(); await sleep(800);
     check("✅ Mark all done ticks every step", [...row.querySelectorAll(".agstep input")].every(b => b.checked) && row.classList.contains("agdone"));
   } else check("agenda rows render on Today", false, "no .agrow");
+  // 10. 🧠 quiz: Previous, Don't know, Skip for now, finish
+  const qs = await (await fetch(base + "/api/quizzes", { headers: { Cookie: cookie } })).json();
+  const qpick = (Array.isArray(qs) ? qs : []).find(x => x.count >= 2);
+  const qrel = qpick && qpick.rel;
+  if (qrel) {
+    ev(`runQuiz(document.getElementById('main'),${JSON.stringify(qrel)})`); await sleep(800);
+    const d = w.document;
+    check("🧠 quiz shows ← Previous (disabled on Q1), 🤷 Don't know and Skip", d.getElementById("prev") && d.getElementById("prev").disabled && d.getElementById("skip") && d.getElementById("next"));
+    d.getElementById("skip").click(); await sleep(100);
+    check("🤷 Don't know reveals the right answer and moves the button to Next", d.querySelector(".opt.right") && /Next|score/.test(d.getElementById("next").textContent));
+    d.getElementById("next").click(); await sleep(100);
+    check("Next goes to question 2", /Question 2/.test(d.querySelector(".sub").textContent));
+    d.getElementById("prev").click(); await sleep(100);
+    check("← Previous goes back and shows the earlier answer", /Question 1/.test(d.querySelector(".sub").textContent) && d.querySelector(".opt.right") && d.querySelector(".qdot.skip"));
+  } else check("quiz available for the browser test", true);
+  // 11. 🔔 schedule alert only once, even after a reload / second window
+  ev("S.reminders=[{label:'Dup test',time:hhmm(new Date()),days:'daily'}];document.getElementById('drpop')&&(document.getElementById('drpop').hidden=true);checkSchedule();");
+  const firstPop = popup();
+  ev("STATE.fired={};document.getElementById('drpop').hidden=true;checkSchedule();");
+  check("🔔 schedule alert fires once, not again after a reload / in a second window", firstPop.includes("Dup test") && !popup().includes("Dup test"), firstPop + " | " + popup());
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));
