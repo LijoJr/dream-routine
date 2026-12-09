@@ -1672,7 +1672,7 @@ function showPopup(title,msg,opts){
   box.innerHTML=`<div class="popcard glass"><div class="popicon">${opts.icon||'🔔'}</div><div class="poptitle">${esc(title)}</div><div class="popmsg">${esc(msg)}</div>
     <div class="popbtns">${opts.action?`<button id="popGo">${esc(opts.action.label)}</button>`:''}<button class="ghost" id="popOk">${opts.action?'Later':'OK'}</button></div></div>`;
   box.dataset.kind=opts.phase?'phase':'';box.hidden=false;const close=()=>{box.hidden=true;};
-  $('#popOk').onclick=close;if(opts.action)$('#popGo').onclick=()=>{close();opts.action.fn();};
+  $('#popOk').onclick=close;if(opts.action)$('#popGo').onclick=()=>{close();if(!opts.phase||actOK('go'))opts.action.fn();};
   try{window.focus();}catch(e){}}
 function askNotifyPermission(){if('Notification' in window&&Notification.permission==='default'){try{Notification.requestPermission();}catch(e){}}}
 function ring(p,color,size){size=size||64;const r=size/2-6,c=2*Math.PI*r;p=Math.max(0,Math.min(1,p||0));
@@ -1840,7 +1840,7 @@ function clock(){
   $('#nowpill').innerHTML=(sc.cur?`<b>Now</b> ${esc(sc.cur.label)}${sc.cur.p?' <span class="lbl">('+esc(sc.cur.p)+')</span>':''}`:'<b>Free time</b>')+(sc.next?`<span class="sep">·</span><b>Next</b> ${esc(sc.next.label)} at ${fmt(sc.next.start)}`:'');
   const sl=$('#synclbl');if(sl&&STATE.lastSync){const s=Math.round((Date.now()-STATE.lastSync)/1000);sl.textContent=s<2?'just now':s+'s ago';}
 }
-function checkSchedule(){
+function checkSchedule(){if(STATE.leader===false)return;
   if(!S)return;const sc=scheduleNow(),key0=new Date().toDateString();
   sc.items.forEach(i=>{if(i.start===sc.mins){const k=key0+'|'+i.start+'|'+i.label;let shared='';try{shared=localStorage.getItem('dr_fired')||'';}catch(e){}
       if(!STATE.fired[k]&&shared!==k){STATE.fired[k]=1;try{localStorage.setItem('dr_fired',k);}catch(e){}  /* one alert even with two windows / after a reload */beep();notify((i.kind==='block'?'Starting now: ':'Reminder: ')+i.label,{title:i.kind==='block'?'Next on your schedule':'Reminder',icon:i.kind==='block'?'📅':'⏰'});}}});
@@ -2034,6 +2034,16 @@ const fmtMin=m=>{m=Math.round(m);return m>=60?Math.floor(m/60)+'h'+(m%60?' '+(m%
 let T={phase:'idle',running:false,endAt:0,left:0,session:1,distractions:0,startClock:'',startDate:'',label:'',note:'',mode:'timer',swStart:0,swAcc:0};
 try{Object.assign(T,JSON.parse(localStorage.getItem('dr_timer')||'{}'));}catch(e){}
 function tsave(){try{localStorage.setItem('dr_timer',JSON.stringify(T));}catch(e){}}
+/* 👑 with several app windows open, ONE window owns the timer: it ends phases, fires alerts and talks to the bubble.
+   The others just mirror it (storage events). A closed/frozen owner is replaced after 2.5 s. */
+const WIN_ID=Math.random().toString(36).slice(2);
+function claimLeader(){try{const l=JSON.parse(localStorage.getItem('dr_leader')||'null'),now=Date.now();
+  if(!l||l.id===WIN_ID||now-l.t>2500){localStorage.setItem('dr_leader',JSON.stringify({id:WIN_ID,t:now}));return true;}return false;}catch(e){return true;}}
+window.addEventListener('pagehide',()=>{try{const l=JSON.parse(localStorage.getItem('dr_leader')||'null');if(l&&l.id===WIN_ID)localStorage.removeItem('dr_leader');}catch(e){}});
+/* 🖱️ double-click guard: one timer action per 0.7 s, and no "skip" in the first 2.5 s of a phase (a slow click + second click used to skip a break) */
+function actOK(a){const now=Date.now();if(now-(STATE.lastAct||0)<700)return false;
+  if(a==='skip'&&now-(T.phaseAt||0)<2500){toast('⏭ This just started — tap Skip again in a moment if you really mean it');return false;}
+  STATE.lastAct=now;return true;}
 /* two app windows open? keep them on the same timer (the other window's old copy used to fire stale alerts) */
 window.addEventListener('storage',e=>{if(e.key!=='dr_timer'||!e.newValue)return;try{const was=T.phase+T.running+T.waiting;Object.assign(T,JSON.parse(e.newValue));
   if(was!==T.phase+T.running+T.waiting)clearPhaseAlerts();refreshFocusViews();updFloat(true);}catch(err){}});
@@ -2086,9 +2096,9 @@ async function recordSession(minutes,mode){
   catch(e){toast('Could not save session: '+e.message,'err');}
 }
 /* hold=true (Nov 22, his rule): the next phase is queued but WAITS for his click — breaks and sessions never auto-start */
-function beginWork(hold){if(!hold)clearPhaseAlerts();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned=[];T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
-function beginBreak(long,hold){T.warned=[];const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
-function startWaiting(){clearPhaseAlerts();if(T.phase==='rev')T.revStart=hhmm(new Date());if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
+function beginWork(hold){if(!hold)clearPhaseAlerts();T.phaseAt=Date.now();const n=new Date();T.mode='timer';T.phase='work';T.distractions=0;T.ext=0;T.warned=[];T.startClock=hhmm(n);T.startDate=ld(n);T.left=C().work*60;T.endAt=Date.now()+T.left*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function beginBreak(long,hold){T.warned=[];T.phaseAt=Date.now();const len=(long?C().long_break:C().break)*60;if(len<=0){T.session++;beginWork(hold);return;}T.phase=long?'long':'break';T.left=len;T.endAt=Date.now()+len*1000;T.running=!hold;T.waiting=!!hold;tsave();}
+function startWaiting(){clearPhaseAlerts();T.phaseAt=Date.now();if(T.phase==='rev')T.revStart=hhmm(new Date());if(T.phase==='work'){const n=new Date();T.startClock=hhmm(n);T.startDate=ld(n);T.distractions=0;}T.waiting=false;T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
 const waitLabel=()=>T.phase==='work'?`▶ Start session ${T.session}`:T.phase==='rev'?'▶ Start revision':T.phase==='long'?'▶ Start long break':'▶ Start break';
 function resetTimer(keepMode){const mode=T.mode;Object.assign(T,{phase:'idle',running:false,waiting:false,endAt:0,left:0,session:1,distractions:0,swStart:0,swAcc:0,startClock:'',startDate:''});if(keepMode)T.mode=mode;tsave();document.title='Dream Routine';}
 async function phaseDone(){
@@ -2126,17 +2136,19 @@ function afterWork(c,lead){
   notify(`${lead} `+(long?`Long break (${c.long_break} min) is ready.`:`${c.break} min break is ready.`)+tipSuffix(/habit|money/i),
     {title:'Session over',icon:'✅',phase:true,action:{label:long?'▶ Start long break':'▶ Start break',fn:go}});}
 function timerTick(){
-  if(timerActive()&&T.running&&Date.now()>=T.endAt)phaseDone();
+  STATE.leader=claimLeader();
+  if(STATE.leader&&timerActive()&&T.running&&Date.now()>=T.endAt)phaseDone();
   const t=displayTime(),act=timerActive()||swActive();
   document.title=act?`${t} · ${T.phase==='break'||T.phase==='long'?'Break':T.phase==='rev'?'Revision':'Focus'} · Dream Routine`:'Dream Routine';
   document.querySelectorAll('[data-tt]').forEach(e=>{e.textContent=t;});
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
-  timeAlerts();
-  updFloat();updPip();pushTimerState();
+  if(STATE.leader)timeAlerts();
+  updFloat();updPip();if(STATE.leader)pushTimerState();
 }
 /* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
 function timerAction(a){const sw=T.mode==='stopwatch';
+  if(['start','go','pause','resume','skip','ext5','ext10'].includes(a)&&!actOK(a))return;
   if(a==='start'){if(timerActive()||swActive())return;T.mode='timer';T.session=1;beginWork();}
   else if(a==='go'){if(T.waiting)startWaiting();else return;}
   else if(a==='pause'){if(!T.running)return;if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
@@ -2327,7 +2339,7 @@ async function vFocus(m){
       if(n){if(!c.labels.includes(n))c.labels.push(n);T.label=n;tsave();try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}}vFocus(m);}
     else{T.label=lab.value;tsave();}};
   note.onfocus=()=>{STATE.editing=true;};note.onblur=()=>{STATE.editing=false;};note.oninput=()=>{T.note=note.value;tsave();};
-  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=fn;};
+  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=/^(tStart|tPause|tResume|tGo|tSkip|tDone|tExt5|tExt10)$/.test(id)?(ev=>{if(actOK(id==='tSkip'||id==='tDone'?'skip':id))fn(ev);}):fn;};
   const pickLabel=()=>lab.value==='__new'?'':lab.value;
   on('tStart',()=>{T.label=pickLabel();T.note=note.value;T.session=1;beginWork();vFocus(m);});
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});

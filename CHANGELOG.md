@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.5.0 — 2026-12-10
+- fix: 🫧 bubble "juggling" between two times (e.g. 10:00 break vs 39:45 focus) — with two app windows open, BOTH pushed their timer to the bubble. Now one window owns the timer (ends phases, fires alerts, talks to the bubble); other windows just mirror it; if the owner closes, another takes over within 2.5 s
+- fix: a slow "Start break" click + a second click skipped the break — timer buttons (app, popup, floater, bubble) accept one action per 0.7 s, and Skip is ignored in the first 2.5 s of a phase (tap again later if you really mean it); the bubble ignores clicks until the app has answered
+- perf: bubble picks up the result of a click faster (re-checks at 0.25 / 0.6 / 1 s)
+- test: 221 checks (+ double-click, window-ownership browser tests)
+
 ## v4.4.1 — 2026-12-09
 - fix: with two app windows open, restarting in one now reloads the other too (it notices the new version on its next sync), so no window keeps running old page code. A window you're typing in waits until you finish
 

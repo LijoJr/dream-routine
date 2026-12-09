@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-09 19:05 · Linux · Python 3.10.12 · quick
+Run: 2026-12-10 03:24 · Linux · Python 3.10.12 · quick
 
-**217/217 passed**
+**221/221 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 15.7 ms each |
-| timer push round-trip (app → server) | 0.9 ms avg |
-| bubble button render (cached after first) | 131 ms |
-| load /api/sync | 803 req/s · p50 17.0 ms · p95 109.6 · p99 174.6 · errors 0 |
-| load heavy pages | 283 req/s · p50 27.1 ms · p95 75.0 · errors 0 |
-| page load | 167 KB in 1.0 ms |
-| stress burst (150 parallel) | 1000 req · 780 req/s · p99 1073 ms · max 1097 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3009 requests · errors 0 · memory 32→32 MB |
+| ES256 verify (pure Python) | 50.7 ms each |
+| timer push round-trip (app → server) | 2.9 ms avg |
+| bubble button render (cached after first) | 328 ms |
+| load /api/sync | 409 req/s · p50 41.0 ms · p95 90.5 · p99 149.7 · errors 0 |
+| load heavy pages | 83 req/s · p50 99.5 ms · p95 253.3 · errors 0 |
+| page load | 168 KB in 7.0 ms |
+| stress burst (150 parallel) | 1000 req · 152 req/s · p99 2628 ms · max 4972 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 2289 requests · errors 0 · memory 33→34 MB |
 
 ## 1 · Unit
 
@@ -246,6 +246,10 @@ Run: 2026-12-09 19:05 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ Next goes to question 2
 - ✅ 🖥️ ← Previous goes back and shows the earlier answer
 - ✅ 🖥️ 🔔 schedule alert fires once, not again after a reload / in a second window
+- ✅ 🖥️ 🖱️ Start break + an accidental second click does NOT skip the break
+- ✅ 🖥️ 🖱️ a deliberate Skip a few seconds later still works
+- ✅ 🖥️ 👑 a second window doesn't end phases or alert while another window owns the timer
+- ✅ 🖥️ 👑 when the owner window is gone, this window takes over
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

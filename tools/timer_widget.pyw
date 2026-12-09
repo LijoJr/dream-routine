@@ -588,7 +588,7 @@ class Bubble:
         except Exception:
             pass
         if repoll:  # pick up the result quickly instead of waiting for the next poll
-            for ms in (400, 800):
+            for ms in (250, 600, 1000):
                 self.root.after(ms, self.poll_once)
 
     def poll_once(self):
@@ -678,6 +678,9 @@ class Bubble:
                     return self.toggle_card()
                 if cmd == "open":
                     return self.open_app()
+                if time.time() < getattr(self, "busy_until", 0):  # double-click guard: wait for the app to answer
+                    return
+                self.busy_until = time.time() + 1.2
                 self.send(cmd)
                 self.ccv.after(150, self.draw_card)
 

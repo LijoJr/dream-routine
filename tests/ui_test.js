@@ -74,7 +74,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("💥 first quote is his own line", q[0].includes("sacrifice"), q[0]);
 
   // 6. bubble commands drive the page
-  ev("Object.assign(T,{phase:'work',running:true,waiting:false,endAt:Date.now()+600000,ext:0});tsave();timerAction('ext10');");
+  ev("Object.assign(T,{phase:'work',running:true,waiting:false,endAt:Date.now()+600000,ext:0});tsave();STATE.lastAct=0;timerAction('ext10');");
   check("bubble +10 adds 10 minutes", ev("T.ext===10"));
   ev("timerAction('distract')");
   check("bubble 💥 counts a distraction", ev("T.distractions===4"));
@@ -83,7 +83,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ev("S.timer.revision=0;resetTimer(true);T.label='Test';beginWork(false);T.endAt=Date.now()+30*60000;tsave();");  // 45-min session, 15 min in
   let n0 = await sessCount();
   await ev("finishEarly()"); await sleep(400);
-  const last = (await (await fetch(base + "/api/sessions?from=2000-01-01&to=2999-01-01", { headers: { Cookie: cookie } })).json()).slice(-1)[0] || {};
+  const last = (await (await fetch(base + "/api/sessions?from=2000-01-01&to=2999-01-01", { headers: { Cookie: cookie } })).json()).filter(x => x.label === "Test").slice(-1)[0] || {};
   check("⏭ finish early saves the minutes actually focused (15)", (await sessCount()) === n0 + 1 && last.minutes === 15, JSON.stringify(last));
   check("⏭ finish early → break is ready and waits for a click", ev("(T.phase==='break'||T.phase==='long')&&T.waiting") && popup().includes("finished early"), ev("T.phase") + " " + popup());
   // 8. revision on → after the session a 📝 revision waits, then the break
@@ -93,9 +93,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("📝 revision shows on the Focus page labels", ev("phaseName()").includes("Revision"));
   ev("startWaiting();");
   check("📝 revision runs for its own length (5 min)", ev("Math.round(phaseLen()/60)===5&&T.running"));
-  ev("timerAction('skip')"); await sleep(300);
+  ev("STATE.lastAct=0;T.phaseAt=0;timerAction('skip')"); await sleep(300);
   check("📝 skipping the revision (bubble ⏭) goes to the break", ev("(T.phase==='break'||T.phase==='long')&&T.waiting"), ev("T.phase"));
-  ev("S.timer.revision=0;resetTimer(true);beginWork(false);tsave();timerAction('skip');"); await sleep(300);
+  ev("S.timer.revision=0;resetTimer(true);beginWork(false);T.phaseAt=0;STATE.lastAct=0;tsave();timerAction('skip');"); await sleep(300);
   check("bubble ⏭ during focus = finish early (not ignored)", ev("T.phase!=='work'"), ev("T.phase"));
   // 9. ✅ agenda: ticking a step saves it; remark saves; count updates
   ev("go('today')"); await sleep(1500);
@@ -131,6 +131,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const firstPop = popup();
   ev("STATE.fired={};document.getElementById('drpop').hidden=true;checkSchedule();");
   check("🔔 schedule alert fires once, not again after a reload / in a second window", firstPop.includes("Dup test") && !popup().includes("Dup test"), firstPop + " | " + popup());
+  // 12. 🖱️ double-click guard + 👑 one window owns the timer
+  ev("S.timer.revision=0;resetTimer(true);beginWork(false);T.endAt=Date.now()-1000;tsave();STATE.lastAct=0;"); await ev("phaseDone()"); await sleep(300);
+  ev("STATE.lastAct=0;timerAction('go');timerAction('skip');");
+  check("🖱️ Start break + an accidental second click does NOT skip the break", ev("(T.phase==='break'||T.phase==='long')&&T.running&&!T.waiting"), ev("T.phase+' '+T.running+' '+T.waiting"));
+  ev("STATE.lastAct=0;T.phaseAt=Date.now()-3000;timerAction('skip');");
+  check("🖱️ a deliberate Skip a few seconds later still works", ev("T.phase==='work'"), ev("T.phase"));
+  ev("localStorage.setItem('dr_leader',JSON.stringify({id:'other-window',t:Date.now()+60000}));Object.assign(T,{phase:'break',running:true,waiting:false,endAt:Date.now()-1000});tsave();document.getElementById('drpop').hidden=true;timerTick();");
+  await sleep(300);
+  check("👑 a second window doesn't end phases or alert while another window owns the timer", ev("STATE.leader===false&&T.phase==='break'") && !popup().includes("Break over"), ev("STATE.leader+' '+T.phase"));
+  ev("localStorage.removeItem('dr_leader');timerTick();"); await sleep(300);
+  check("👑 when the owner window is gone, this window takes over", ev("STATE.leader===true"));
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));
