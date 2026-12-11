@@ -180,6 +180,11 @@ def bring_front(page=""):
 
 
 def main():
+    if "--boot" in sys.argv:  # Windows sign-in (Startup folder): just make sure the server is running, no window
+        if version() is None:
+            start_server()
+            log("started at Windows sign-in")
+        return
     if "--focus" in sys.argv:  # opened from a notification (dreamroutine:<page>)
         page = (sys.argv[-1].split(":", 1)[-1].strip("/") if sys.argv[-1].startswith("dreamroutine:") else "")
         v = version()

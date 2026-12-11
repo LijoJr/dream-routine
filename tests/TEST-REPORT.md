@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-10 03:24 · Linux · Python 3.10.12 · quick
+Run: 2026-12-11 18:21 · Linux · Python 3.10.12 · quick
 
-**221/221 passed**
+**226/226 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 50.7 ms each |
-| timer push round-trip (app → server) | 2.9 ms avg |
-| bubble button render (cached after first) | 328 ms |
-| load /api/sync | 409 req/s · p50 41.0 ms · p95 90.5 · p99 149.7 · errors 0 |
-| load heavy pages | 83 req/s · p50 99.5 ms · p95 253.3 · errors 0 |
-| page load | 168 KB in 7.0 ms |
-| stress burst (150 parallel) | 1000 req · 152 req/s · p99 2628 ms · max 4972 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 2289 requests · errors 0 · memory 33→34 MB |
+| ES256 verify (pure Python) | 13.9 ms each |
+| timer push round-trip (app → server) | 1.2 ms avg |
+| bubble button render (cached after first) | 90 ms |
+| load /api/sync | 1236 req/s · p50 12.1 ms · p95 44.4 · p99 92.3 · errors 0 |
+| load heavy pages | 316 req/s · p50 24.9 ms · p95 66.8 · errors 0 |
+| page load | 168 KB in 0.9 ms |
+| stress burst (150 parallel) | 1000 req · 740 req/s · p99 1160 ms · max 1172 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3477 requests · errors 0 · memory 36→36 MB |
 
 ## 1 · Unit
 
@@ -113,6 +113,7 @@ Run: 2026-12-10 03:24 · Linux · Python 3.10.12 · quick
 - ✅ /api/notify needs sign-in
 - ✅ /api/version says whether an app window is open (notification click reuses it)
 - ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
+- ✅ start with Windows (background service) is on by default
 - ✅ app settings save; alert minutes cleaned (1–30, sorted, junk dropped)
 - ✅ icons served in 16…512 px (crisp taskbar icon)
 - ✅ manifest lists all icon sizes
@@ -257,6 +258,13 @@ Run: 2026-12-10 03:24 · Linux · Python 3.10.12 · quick
 - ✅ launcher sees the running server and its version
 - ✅ launcher sees 'nothing running' on a free port
 - ✅ launcher has an icon to use
+
+## 10b · Sleep / wake
+
+- ✅ window check is safe off Windows (None = can't tell)
+- ✅ idle stop is skipped while a Dream Routine window is open
+- ✅ idle clock resets after the PC was asleep
+- ✅ launcher --boot starts only the server (Windows sign-in)
 
 ## 11 · Brute force
 

@@ -42,6 +42,13 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.6.0 — 2026-12-11
+- fix: "localhost refused to connect" when Edge brought back an app window (after a restart/sleep, or Edge waking a sleeping window) while the app server wasn't running
+  - new Settings → App & bubble → 🪟 "Start the background service when Windows starts" (on by default): a "Dream Routine (background)" shortcut in the Startup folder starts the server at sign-in, no window
+  - the server never stops itself while any Dream Routine window exists (even an asleep one), and its idle clock resets after the PC wakes from sleep
+- fix: the notification helper (PowerShell) could hang and print a long error into server.log; now it times out quietly
+- test: 226 checks
+
 ## v4.5.0 — 2026-12-10
 - fix: 🫧 bubble "juggling" between two times (e.g. 10:00 break vs 39:45 focus) — with two app windows open, BOTH pushed their timer to the bubble. Now one window owns the timer (ends phases, fires alerts, talks to the bubble); other windows just mirror it; if the owner closes, another takes over within 2.5 s
 - fix: a slow "Start break" click + a second click skipped the break — timer buttons (app, popup, floater, bubble) accept one action per 0.7 s, and Skip is ignored in the first 2.5 s of a phase (tap again later if you really mean it); the bubble ignores clicks until the app has answered

@@ -49,7 +49,7 @@ DEFAULT_SETTINGS = {
     "milestones": [
         {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
     ],
-    "app": {"bubble_autostart": True, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
+    "app": {"start_with_windows": True, "bubble_autostart": True, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
     "reminders": [
         {"label": "Log your day", "time": "21:20", "days": "daily"},
         {"label": "Sunday weekly review", "time": "18:00", "days": "sun"},
@@ -583,7 +583,8 @@ def clean_settings(b):
     s["timer"] = clean_timer(b.get("timer"))
     a, d = b.get("app") if isinstance(b.get("app"), dict) else {}, DEFAULT_SETTINGS["app"]
     marks = sorted({int(x) for x in a.get("alerts_focus", d["alerts_focus"]) if str(x).isdigit() and 1 <= int(x) <= 30}, reverse=True)[:5]
-    s["app"] = {"bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])), "alerts_focus": marks,
+    s["app"] = {"start_with_windows": bool(a.get("start_with_windows", d["start_with_windows"])),
+                "bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])), "alerts_focus": marks,
                 "alert_break": bool(a.get("alert_break", d["alert_break"])), "alert_sound": bool(a.get("alert_sound", d["alert_sound"]))}
     s["milestones"] = []
     for m in b.get("milestones", [])[:12]:
@@ -1247,6 +1248,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except (ValueError, TypeError) as e:
                     return self._send(400, str(e))
                 write(A("config/settings.json"), json.dumps(s, indent=2, ensure_ascii=False))
+                threading.Thread(target=set_startup, args=(s["app"]["start_with_windows"],), daemon=True).start()
                 return self._json(s)
             if p == "/api/timer":
                 try:
@@ -2704,6 +2706,7 @@ async function vSettings(m){
        <label>&nbsp;<button class="ghost" id="s-perm" type="button">Allow</button></label></div>
        <div class="lbl small">Each sync checks for file changes and your schedule, and alerts you when a routine block or reminder starts.</div></div>
       <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
+       <label class="swrow"><input type="checkbox" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
        <label class="swrow"><input type="checkbox" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
        <div class="lbl" style="margin:10px 0 6px">⏰ Countdown alerts in a focus session (minutes left)</div>
        <div class="row" style="margin:0;gap:8px">${[30,20,15,10,5,3,2,1].map(n=>`<label class="chipck"><input type="checkbox" data-al="${n}" ${((s.app||{}).alerts_focus||[10,5,1]).includes(n)?'checked':''}><span>${n} min</span></label>`).join('')}</div>
@@ -2736,7 +2739,7 @@ async function vSettings(m){
     $('#s-perm').onclick=async()=>{if(!('Notification' in window))return toast('Notifications not supported here','err');const p=await Notification.requestPermission();toast(p==='granted'?'✓ Desktop notifications enabled':'Notifications blocked — allow them in the browser settings',p==='granted'?'':'err');};
     const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
       s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
-      s.app={bubble_autostart:$('#s-bub').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
+      s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
       s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value}));
       s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
     $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};
@@ -2808,11 +2811,47 @@ ACTIVITY = {"t": time.time()}
 IDLE_EXIT_MIN = float(os.environ.get("DREAM_IDLE_EXIT", "0") or 0)  # set by the launcher: stop when no window is open
 
 
+def app_window_open():
+    """Windows: is any Dream Routine app window open (even asleep / discarded by Edge)? None = can't tell."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        found = []
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def each(hwnd, _):
+            n = u.GetWindowTextLengthW(hwnd)
+            if n and u.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(hwnd, buf, n + 1)
+                t = buf.value
+                if "Dream Routine" in t and "Focus timer" not in t:
+                    found.append(t)
+            return True
+        u.EnumWindows(proto(each), 0)
+        return bool(found)
+    except Exception:
+        return None
+
+
 def idle_watch():
-    """App mode: once every Dream Routine window has been closed for a while, stop the bubble and the server."""
+    """App mode: stop the bubble and the server only when NO Dream Routine window has existed for a while.
+    A window that's asleep (Edge sleeping tabs) or a PC that was asleep never counts as 'closed'."""
+    step = max(1.0, min(30.0, IDLE_EXIT_MIN * 15))
+    last = time.time()
     while True:
-        time.sleep(max(1.0, min(30.0, IDLE_EXIT_MIN * 15)))
-        if IDLE_EXIT_MIN and time.time() - ACTIVITY["t"] > IDLE_EXIT_MIN * 60:
+        time.sleep(step)
+        now = time.time()
+        if now - last > step * 3:  # the PC was asleep: give the windows time to wake up and reconnect
+            ACTIVITY["t"] = now
+        last = now
+        if IDLE_EXIT_MIN and now - ACTIVITY["t"] > IDLE_EXIT_MIN * 60 and app_window_open():
+            ACTIVITY["t"] = now  # a window is still there (maybe sleeping) — keep serving it
+            continue
+        if IDLE_EXIT_MIN and now - ACTIVITY["t"] > IDLE_EXIT_MIN * 60:
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} no window for {IDLE_EXIT_MIN} min — stopping")
             stop_widget()
             os._exit(0)
@@ -2963,8 +3002,40 @@ def register_app_identity():
 def _ps(script):
     import base64 as _b, subprocess
     enc = _b.b64encode(script.encode("utf-16-le")).decode()
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
-                   capture_output=True, timeout=20, creationflags=0x08000000)
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+                       capture_output=True, timeout=60, creationflags=0x08000000)
+    except Exception as e:  # a slow PowerShell must never crash or spam the server log
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} notification helper: {type(e).__name__}")
+
+
+def set_startup(enabled):
+    """Windows Startup folder: 'Dream Routine (background)' starts the app server at sign-in (no window),
+    so a window Edge restores after a restart or sleep never shows 'localhost refused to connect'."""
+    if os.name != "nt" or PORT != 8788:
+        return False
+    import sys
+    folder = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup")
+    lnk = os.path.join(folder, "Dream Routine (background).lnk")
+    try:
+        if not enabled:
+            if os.path.exists(lnk):
+                os.remove(lnk)
+            return True
+        if os.path.exists(lnk):
+            return True
+        exe = sys.executable
+        w = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        exe = w if os.path.exists(w) else exe
+        launcher = os.path.join(APP_DIR, "tools", "launcher.pyw")
+        icon = os.path.join(os.environ.get("LOCALAPPDATA", APP_DIR), "DreamRoutine", "dream.ico")
+        _ps("$s=New-Object -ComObject WScript.Shell;"
+            f"$l=$s.CreateShortcut('{lnk}');$l.TargetPath='{exe}';$l.Arguments='\"{launcher}\" --boot';"
+            f"$l.WorkingDirectory='{APP_DIR}';$l.IconLocation='{icon},0';$l.WindowStyle=7;$l.Save()")
+        return True
+    except Exception as e:
+        print(f"startup shortcut: {e}")
+        return False
 
 
 _PS_HEAD = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
@@ -3061,6 +3132,7 @@ if __name__ == "__main__":
     take_handoff()
     if PORT == 8788:  # test copies on other ports never touch the Windows registry
         register_app_identity()
+        threading.Thread(target=set_startup, args=(load_settings()["app"].get("start_with_windows", True),), daemon=True).start()
     if os.name == "nt" and "--wait" not in sys.argv and PORT == 8788:  # test copies (other ports) never touch the real app
         stop_other_servers()  # a normal start always replaces old copies (they would answer with an old token)
     if os.name == "nt":

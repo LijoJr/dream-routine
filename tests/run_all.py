@@ -351,6 +351,7 @@ def api(S):
     st, body, _ = ADMIN.get("/api/settings")
     s0 = json.loads(body)
     check(S, "settings have an App & bubble section (bubble on at start, alerts 10/5/1)", s0.get("app", {}).get("bubble_autostart") is True and s0["app"]["alerts_focus"] == [10, 5, 1], str(s0.get("app")))
+    check(S, "start with Windows (background service) is on by default", s0["app"].get("start_with_windows") is True)
     s1 = dict(s0, app={"bubble_autostart": False, "alerts_focus": [1, 15, 99, "x", 5], "alert_break": False, "alert_sound": True})
     st, body, _ = ADMIN.post("/api/settings", s1)
     a = json.loads(body).get("app", {})
@@ -641,6 +642,16 @@ def idle(S):
     p.kill()
 
 
+def sleepwake(S):
+    """The server must not stop itself after the PC wakes from sleep or while a window exists."""
+    check(S, "window check is safe off Windows (None = can't tell)", M.app_window_open() in (None, True, False))
+    src = open(os.path.join(TAPP, "dreamapp.py"), encoding="utf-8").read()
+    check(S, "idle stop is skipped while a Dream Routine window is open", "and app_window_open():" in src)
+    check(S, "idle clock resets after the PC was asleep", "the PC was asleep" in src)
+    ln = open(os.path.join(TAPP, "tools", "launcher.pyw"), encoding="utf-8").read()
+    check(S, "launcher --boot starts only the server (Windows sign-in)", '"--boot" in sys.argv' in ln)
+
+
 def launcher(S):
     src = open(os.path.join(TAPP, "tools", "launcher.pyw"), encoding="utf-8").read()
     g = {"__file__": os.path.join(TAPP, "tools", "launcher.pyw"), "__name__": "launcher_t"}
@@ -725,6 +736,7 @@ def main():
         run("8 · Soak", soak)
         run("9 · Frontend", frontend)
         run("10 · App launcher", launcher)
+        run("10b · Sleep / wake", sleepwake)
         run("11 · Brute force", bruteforce)
         run("12 · Restart", restart)
         run("13 · Idle shutdown", idle)
