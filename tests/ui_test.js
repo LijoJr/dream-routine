@@ -181,9 +181,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("➕ +2 adds 2 minutes", ev("T.ext===2"));
   ev("Object.assign(T,{endAt:Date.now()+20*60000});tsave();go('focus')"); await sleep(1000);
   check("➕ with plenty of time left, no +1/+2 (just +5/+10)", !w.document.getElementById("tExt1") && w.document.getElementById("tExt5"));
-  check("🎧 focus sounds offered (white, pink, brown, rain, ocean, fan, stream)", w.document.querySelectorAll("[data-noise]").length === 8);
-  w.document.querySelector('[data-noise="rain"]').click(); await sleep(200);
-  check("🎧 choosing a sound is remembered", ev("STATE.noise.kind") === "rain" && JSON.parse(ev("localStorage.getItem('dr_ui')")).noise.kind === "rain");
+  check("🎧 focus sounds: your files + YouTube streams (lofi radio built in) + brown/white noise", w.document.querySelector('[data-noise="yt:jfKfPfyJRdk"]') && w.document.querySelector('[data-noise="brown"]') && w.document.getElementById("ytadd"));
+  await sleep(600);
+  check("🎧 sound files from Dream App/sounds appear as buttons", w.document.querySelector('[data-noise="file:rain-birds.mp3"]'), [...w.document.querySelectorAll("[data-noise]")].map(b => b.dataset.noise).join(","));
+  ev("resetTimer(true);STATE.noise=STATE.noise||{};STATE.noise.always=false;");
+  w.document.querySelector('[data-noise="brown"]').click(); await sleep(200);
+  check("🎧 choosing a sound is remembered", ev("STATE.noise.kind") === "brown" && JSON.parse(ev("localStorage.getItem('dr_ui')")).noise.kind === "brown");
+  check("🎧 preview lasts 15 s (not half a second)", ev("STATE.previewUntil-Date.now()") > 12000);
+  check("🎧 YouTube link parsing", ev("ytId('https://www.youtube.com/watch?v=jfKfPfyJRdk&t=5')") === "jfKfPfyJRdk" && ev("ytId('https://youtu.be/abcdefghijk')") === "abcdefghijk" && ev("ytId('hello')") === "");
+  ev("STATE.noise.kind='off';noiseTick();");
   ev("resetTimer(true);STATE.qtimer=true;");
   if (qrel) {
     ev(`runQuiz(document.getElementById('main'),${JSON.stringify(qrel)})`); await sleep(1000);
@@ -191,6 +197,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check("⏱ difficulty sets the time: (hard) tag = 120 s, (easy) = 45 s", ev("qSeconds({q:'x (hard)',opts:[]})") === 120 && ev("qSeconds({q:'x (easy)',opts:[]})") === 45);
   }
   ev("STATE.qtimer=false;");
+  // 16. 💬 readable tooltips + 🔒 privacy mode
+  ev("go('today')"); await sleep(1000);
+  const mainEl = w.document.getElementById("main");
+  const probe = w.document.createElement("div"); probe.id = "privprobe"; probe.textContent = "Salary ₹6 LPA, net ₹41,881/mo, lab 10.0.0.0/16"; mainEl.appendChild(probe);
+  ev("maskPrivate(document.getElementById('main'))");
+  const pr = [...w.document.querySelectorAll("#privprobe .priv")].map(x => x.textContent);
+  check("🔒 money amounts are wrapped as private (₹6 LPA, ₹41,881), IP ranges are not", pr.includes("₹6 LPA") && pr.includes("₹41,881") && !pr.some(x => x.includes("10.0")), pr.join(" | "));
+  check("🔒 hidden by default on start", !w.document.body.classList.contains("reveal") && /Hidden/.test(w.document.getElementById("privbtn").textContent));
+  w.document.getElementById("privbtn").click(); await sleep(50);
+  check("👁 the eye button shows them", w.document.body.classList.contains("reveal"));
+  w.document.getElementById("privbtn").click();
+  const tb = w.document.createElement("button"); tb.id = "tiptest"; tb.title = "Explains this button"; mainEl.appendChild(tb);
+  tb.dispatchEvent(new w.MouseEvent("mouseover", { bubbles: true })); await sleep(450);
+  const box = w.document.getElementById("tipbox");
+  check("💬 hover shows a readable tooltip (our own box, native black box suppressed)", box && box.classList.contains("show") && box.textContent === "Explains this button" && !tb.hasAttribute("title"));
+  ev("go('quiz')"); await sleep(900);
+  const qs2 = w.document.getElementById("qtim");
+  check("🔘 quiz timer is an ON/OFF switch (role=switch) with a state label", qs2 && qs2.getAttribute("role") === "switch" && /OFF|ON/.test(qs2.parentElement.textContent));
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

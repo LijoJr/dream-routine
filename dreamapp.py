@@ -1121,6 +1121,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             p = url.path
             if p == "/":
                 return self._send(200, PAGE, "text/html; charset=utf-8")
+            if p.startswith("/sounds/"):  # 🎧 audio files he put in Dream App/sounds
+                if not self._user():
+                    return self._send(401, "sign in required")
+                name = urllib.parse.unquote(p[len("/sounds/"):])
+                full = os.path.join(APP_DIR, "sounds", os.path.basename(name))
+                ext = os.path.splitext(full)[1].lower()
+                types = {".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".webm": "audio/webm", ".flac": "audio/flac"}
+                if ext not in types or not os.path.isfile(full):
+                    return self._send(404, "no such sound")
+                with open(full, "rb") as f:
+                    return self._send(200, f.read(), types[ext])
             m_ic = re.match(r"^/icon(?:-(\d+))?\.png$", p)
             if m_ic or p == "/favicon.ico":
                 size = m_ic.group(1) if m_ic and m_ic.group(1) else "256"
@@ -1200,6 +1211,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(scan_labs())
             if p == "/api/doubts":
                 return self._json(list_doubts())
+            if p == "/api/sounds":
+                d = os.path.join(APP_DIR, "sounds")
+                os.makedirs(d, exist_ok=True)
+                return self._json(sorted(f for f in os.listdir(d) if os.path.splitext(f)[1].lower() in (".mp3", ".ogg", ".wav", ".m4a", ".webm", ".flac")))
             if p == "/api/reports":
                 return self._json(list_reports())
             if p == "/api/agenda":
@@ -1642,10 +1657,25 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .dcard.solved{opacity:.7;border-left:4px solid #30d158}.dcard.revisit{border-left:4px solid #ffd60a}.dact{margin:8px 0 0;align-items:center}
 .noisebar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:720px;margin:10px auto}.noisebar input[type=range]{width:120px;accent-color:var(--acc)}
 .qclock{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--card2);font-weight:700;font-variant-numeric:tabular-nums}.qclock.hot{background:rgba(255,69,58,.25);color:#ff6961}
+#tipbox{position:fixed;z-index:10000;max-width:340px;padding:8px 12px;border-radius:10px;font-size:12.5px;line-height:1.45;pointer-events:none;opacity:0;transform:translateY(-3px);
+  background:rgba(30,30,46,.97);color:#f5f5f7;border:1px solid rgba(255,255,255,.18);box-shadow:0 10px 30px rgba(0,0,0,.45);transition:opacity .12s,transform .12s}
+#tipbox.show{opacity:1;transform:none}[data-theme=light] #tipbox{background:rgba(255,255,255,.98);color:#1d1d1f;border-color:rgba(0,0,0,.12)}
+.priv{border-radius:5px;transition:all .15s}body:not(.reveal) .priv:not(.peek){color:transparent!important;background:repeating-linear-gradient(90deg,var(--mut) 0 6px,transparent 6px 9px);background-size:auto 3px;background-repeat:repeat-x;background-position:0 60%;
+  user-select:none;-webkit-text-fill-color:transparent}
+body:not(.reveal) .priv:not(.peek)::selection{background:transparent}
+#privbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}#privbtn.on{background:rgba(255,159,10,.2);color:#ffb340}
+#ytbox{position:fixed;left:240px;bottom:14px;z-index:9000;width:300px;border-radius:14px;padding:6px 8px 8px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+#ytbox iframe{width:100%;height:160px;border:0;border-radius:10px}#ytbox.min iframe{height:0}#ytbox .ythead{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;padding:2px 4px 6px}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
 .qnav{justify-content:space-between;margin-top:14px}.qnav #next{margin-left:auto}
-.swrow{display:flex;gap:10px;align-items:center;margin:8px 0;cursor:pointer}.swrow input{width:18px;height:18px;accent-color:var(--acc)}
+.swrow{display:flex;gap:10px;align-items:center;margin:8px 0;cursor:pointer}
+/* 🔘 standard on/off switch: every .swrow checkbox renders as a toggle (role=switch for screen readers) */
+.swrow input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:40px;height:23px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);position:relative;cursor:pointer;transition:background .18s,border-color .18s;margin:0}
+.swrow input[type=checkbox]::after{content:'';position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s}
+.swrow input[type=checkbox]:checked{background:var(--ok);border-color:var(--ok)}.swrow input[type=checkbox]:checked::after{transform:translateX(17px)}
+.swrow input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.swrow .swstate{font-size:11.5px;font-weight:700;color:var(--mut);min-width:24px}.swrow input:checked~.swstate{color:var(--ok)}
 .chipck{cursor:pointer}.chipck input{display:none}.chipck span{display:inline-block;padding:5px 11px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;font-weight:600}
 .chipck input:checked+span{background:var(--acc);color:#fff;border-color:var(--acc)}
 .agstep{display:flex;gap:10px;align-items:flex-start}.agtxt{flex:1}
@@ -1750,7 +1780,7 @@ body::before{content:"";position:fixed;inset:-25%;background:var(--wall);z-index
    <div id="sync"><span class="dot ok"></span>Synced <span id="synclbl"></span></div>
    <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="restartbtn" title="Restart the app — loads the latest version (stays signed in)" style="padding:5px 9px;font-size:12px">🔄</button><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
   </div></aside>
- <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><button class="ghost" id="reportbtn" title="Something wrong or unclear on this page? Report it — Claude fixes it">🚩 Report</button><div id="clock">--:--</div></header><main id="main"></main></div>
+ <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><button class="ghost" id="privbtn" title="Privacy mode: money amounts, salary and other personal figures are hidden (•••••). Click to show / hide them.">🙈 Hidden</button><button class="ghost" id="reportbtn" title="Something wrong or unclear on this page? Report it — Claude fixes it">🚩 Report</button><div id="clock">--:--</div></header><main id="main"></main></div>
 </div>
 <div id="toasts"></div>
 <script>
@@ -1761,7 +1791,7 @@ const mdi=t=>window.marked?marked.parseInline(t||''):esc(t);
 let S=null;
 const STATE={view:'today',editing:false,fp:null,lastSync:0,blocks:[],fired:{},loops:[]};
 /* 📌 remember where I was (his ask, Dec 15): last page, quiz course + status filter, flashcard deck/mode/position, mind map, note */
-const UI_KEYS=['view','qc','qf','cards','mind','note','mtab','dc','df','qtimer','noise'];
+const UI_KEYS=['view','qc','qf','cards','mind','note','mtab','dc','df','qtimer','noise','stations'];
 try{const u=JSON.parse(localStorage.getItem('dr_ui')||'{}');UI_KEYS.forEach(k=>{if(u[k]!=null)STATE[k]=u[k];});}catch(e){}
 function uiSave(){try{const u={};UI_KEYS.forEach(k=>{if(STATE[k]!=null)u[k]=STATE[k];});localStorage.setItem('dr_ui',JSON.stringify(u));}catch(e){}}
 /* 🏷️ hover info for course codes anywhere in the app (chips, decks, labels, mind maps) */
@@ -1774,10 +1804,38 @@ const COURSES={'az-700':'AZ-700 · Designing and Implementing Microsoft Azure Ne
   'ckad':'CKAD · Certified Kubernetes Application Developer','gh-300':'GH-300 · GitHub Copilot',
   'quiz-misses':'Questions you missed in quizzes — turned into cards automatically'};
 function courseInfo(t){const m=String(t||'').toLowerCase().match(/\b(az-\d{3}|sc-\d{3}|gh-\d{3}|ckad|cka|quiz-misses)\b/);return m?COURSES[m[1]]:'';}
+/* 🔒 privacy mode (his ask, Dec 16): hidden by default on every start; 🙈/👁 in the top bar shows them; Alt+click a value shows just that one.
+   Hides money (₹ / Rs / INR / LPA / lakh amounts), salary-like lines and anything inside a `[[private: …]]` marker in the Markdown files. */
+const PRIV_RE=/(₹\s?[\d,]+(?:\.\d+)?\s*(?:LPA|lpa|lakhs|lakh|crore|cr|k|K|L)?|\bRs\.?\s?[\d,]+(?:\.\d+)?|\bINR\s?[\d,]+(?:\.\d+)?|\b\d+(?:\.\d+)?\s?(?:LPA|lpa|lakhs?\b|lakh per annum))/g;
+function maskPrivate(root){if(!root)return;const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;
+    if(!p||p.closest('.priv,script,style,textarea,input,#tipbox,code.nopriv'))return NodeFilter.FILTER_REJECT;PRIV_RE.lastIndex=0;return PRIV_RE.test(n.nodeValue)||(STATE.view==='doc:05-Money-Plan.md'&&/\b\d{1,3}(?:,\d{2,3})+\b|\b\d{4,}\b/.test(n.nodeValue))||/\[\[private:/.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;}});
+  const list=[];while(w.nextNode())list.push(w.currentNode);
+  list.forEach(n=>{const frag=document.createDocumentFragment();let txt=n.nodeValue;
+    txt.split(/(\[\[private:[^\]]*\]\])/).forEach(part=>{const pm=part.match(/^\[\[private:([^\]]*)\]\]$/);
+      if(pm){const sp=document.createElement('span');sp.className='priv';sp.textContent=pm[1].trim();frag.appendChild(sp);return;}
+      const RE=STATE.view==='doc:05-Money-Plan.md'?new RegExp(PRIV_RE.source+'|\\b\\d{1,3}(?:,\\d{2,3})+\\b|\\b\\d{4,}\\b','g'):PRIV_RE;  /* Money page: every big number too */
+      let last=0;RE.lastIndex=0;let mm;while((mm=RE.exec(part))){if(mm.index>last)frag.appendChild(document.createTextNode(part.slice(last,mm.index)));
+        const sp=document.createElement('span');sp.className='priv';sp.textContent=mm[0];frag.appendChild(sp);last=mm.index+mm[0].length;if(!mm[0])RE.lastIndex++;}
+      if(last<part.length)frag.appendChild(document.createTextNode(part.slice(last)));});
+    n.parentNode.replaceChild(frag,n);});}
+function setReveal(on){STATE.reveal=!!on;document.body.classList.toggle('reveal',STATE.reveal);const b=$('#privbtn');
+  if(b){b.textContent=STATE.reveal?'👁 Shown':'🙈 Hidden';b.classList.toggle('on',STATE.reveal);}}
+document.addEventListener('click',e=>{const p=e.target.closest&&e.target.closest('.priv');if(p&&e.altKey){p.classList.toggle('peek');e.preventDefault();}},true);
+/* 💬 our own tooltip: native "title" boxes render as an unreadable black box in the app window */
+(function(){const tip=document.createElement('div');tip.id='tipbox';document.addEventListener('DOMContentLoaded',()=>document.body.appendChild(tip));
+  let cur=null,tmr=null;
+  const hide=()=>{clearTimeout(tmr);tip.classList.remove('show');if(cur&&cur.dataset.tip&&!cur.title)cur.title=cur.dataset.tip;cur=null;};
+  document.addEventListener('mouseover',e=>{const el=e.target.closest&&e.target.closest('[title]');if(!el||el===cur)return;hide();
+    const t=el.getAttribute('title');if(!t)return;cur=el;el.dataset.tip=t;el.removeAttribute('title');  /* stop the native box */
+    tmr=setTimeout(()=>{if(!document.body.contains(tip))document.body.appendChild(tip);tip.textContent=t;const r=el.getBoundingClientRect();tip.classList.add('show');
+      const w=tip.offsetWidth,h=tip.offsetHeight;let x=Math.min(window.innerWidth-w-8,Math.max(8,r.left+r.width/2-w/2)),y=r.bottom+8;if(y+h>window.innerHeight-8)y=r.top-h-8;
+      tip.style.left=x+'px';tip.style.top=y+'px';},350);},true);
+  document.addEventListener('mouseout',e=>{if(cur&&(!e.relatedTarget||!cur.contains(e.relatedTarget)))hide();},true);
+  document.addEventListener('mousedown',hide,true);document.addEventListener('scroll',hide,true);})();
 function courseTips(root){(root||document).querySelectorAll('button,.chip,.tag2,.tag,h3,.mm,.nb,option,.qbadge,.lbl').forEach(el=>{
-  if(el.title||el.dataset.ct)return;const t=el.textContent||'';if(t.length>80)return;const info=courseInfo(t);if(info){el.title=info;el.dataset.ct='1';}});}
+  if(el.title||el.dataset.ct||el.dataset.tip)return;const t=el.textContent||'';if(t.length>80)return;const info=courseInfo(t);if(info){el.title=info;el.dataset.ct='1';}});}
 new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
-  clearTimeout(STATE._ct);STATE._ct=setTimeout(()=>courseTips(document.body),150);}).observe(document.documentElement,{childList:true,subtree:true});
+  clearTimeout(STATE._ct);STATE._ct=setTimeout(()=>{courseTips(document.body);maskPrivate($('#main'));maskPrivate($('#drpop'));},60);}).observe(document.documentElement,{childList:true,subtree:true});
 const ICONS={
  home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
  timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
@@ -1976,6 +2034,7 @@ async function boot(){
   setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
+  $('#privbtn').onclick=()=>setReveal(!STATE.reveal);setReveal(false);
   $('#restartbtn').onclick=()=>restartApp();$('#reportbtn').onclick=()=>openReport();
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
@@ -2281,34 +2340,41 @@ function timeAlerts(){
       else notify(`Break ends in 1 minute — get back to your desk.`,{title:'☕ 1 minute of break left',icon:'☕',phase:true,sticky:false});
       refreshFocusViews();updFloat(true);break;}}}
 /* 🎧 focus sounds (his ask, Dec 16): white / pink / brown noise, rain, ocean, fan, stream — generated live with Web Audio */
-const NOISES=[['off','🔇 Off'],['white','⚪ White'],['pink','🌸 Pink'],['brown','🟤 Brown'],['rain','🌧️ Rain'],['ocean','🌊 Ocean'],['fan','🌀 Fan'],['stream','💧 Stream']];
-const SND={ctx:null,nodes:[],kind:'off'};
+/* 🎧 focus sounds v2 (his ask, Dec 16): your own recordings (Dream App/sounds: rain + birds, river, crickets, lofi…),
+   YouTube streams you add (lofi radio, 10-hour rain…), plus plain white / brown noise. Plays while focusing, pauses on breaks. */
+const SND={ctx:null,nodes:[],kind:'off',aud:null};
+const YT_DEFAULT=[{id:'jfKfPfyJRdk',name:'Lofi radio (Lofi Girl)'}];
+const stations=()=>STATE.stations||(STATE.stations=YT_DEFAULT.slice());
+function soundList(){const files=(STATE.soundFiles||[]).map(f=>['file:'+f,'🎵 '+f.replace(/\.[^.]+$/,'').replace(/[-_]+/g,' ')]);
+  return [['off','🔇 Off'],...files,...stations().map(st=>['yt:'+st.id,'📺 '+st.name]),['brown','🟤 Brown noise'],['white','⚪ White noise']];}
 function noiseBuffer(ctx,type){const n=ctx.sampleRate*4,b=ctx.createBuffer(2,n,ctx.sampleRate);
-  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0,last=0;
-    for(let i=0;i<n;i++){const w=Math.random()*2-1;
-      if(type==='white')d[i]=w*0.35;
-      else if(type==='pink'){b0=.99886*b0+w*.0555179;b1=.99332*b1+w*.0750759;b2=.969*b2+w*.153852;b3=.8665*b3+w*.3104856;b4=.55*b4+w*.5329522;b5=-.7616*b5-w*.016898;d[i]=(b0+b1+b2+b3+b4+b5+b6+w*.5362)*.09;b6=w*.115926;}
-      else{last=(last+.02*w)/1.02;d[i]=last*3.2;}}}return b;}
-function stopNoise(){SND.nodes.forEach(n=>{try{n.stop&&n.stop();}catch(e){}try{n.disconnect();}catch(e){}});SND.nodes=[];SND.kind='off';}
+  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let last=0;for(let i=0;i<n;i++){const w=Math.random()*2-1;if(type==='white')d[i]=w*0.25;else{last=(last+.02*w)/1.02;d[i]=last*3.2;}}}return b;}
+function ytCmd(func,args){const f=$('#ytframe');if(f&&f.contentWindow)f.contentWindow.postMessage(JSON.stringify({event:'command',func,args:args||[]}),'*');}
+function stopNoise(){SND.nodes.forEach(n=>{try{n.stop&&n.stop();}catch(e){}try{n.disconnect();}catch(e){}});SND.nodes=[];
+  if(SND.aud){SND.aud.pause();}if(SND.kind.startsWith('yt:'))ytCmd('pauseVideo');SND.kind='off';}
 function playNoise(kind,vol){
-  if(kind==='off'){stopNoise();return;}if(SND.kind===kind){if(SND.gain)SND.gain.gain.value=vol;return;}stopNoise();
+  if(kind==='off'){stopNoise();return;}
+  if(SND.kind===kind){if(SND.gain)SND.gain.gain.value=vol;if(SND.aud)SND.aud.volume=Math.min(1,vol);if(kind.startsWith('yt:'))ytCmd('setVolume',[Math.round(vol*100)]);return;}
+  stopNoise();
+  if(kind.startsWith('file:')){SND.aud=SND.aud||new Audio();const src='/sounds/'+encodeURIComponent(kind.slice(5));if(!SND.aud.src.endsWith(src))SND.aud.src=src;
+    SND.aud.loop=true;SND.aud.volume=Math.min(1,vol);SND.aud.play().catch(()=>toast('🎧 Click any button in the app once, then the sound can start','err'));SND.kind=kind;return;}
+  if(kind.startsWith('yt:')){const id=kind.slice(3);let box=$('#ytbox');
+    if(!box){box=document.createElement('div');box.id='ytbox';box.className='glass';document.body.appendChild(box);}
+    if(box.dataset.id!==id){box.dataset.id=id;box.innerHTML=`<div class="ythead"><span>📺 ${esc((stations().find(x=>x.id===id)||{}).name||'YouTube')}</span><button class="icon" id="ytmin" title="Show / hide the player">▾</button></div>
+      <iframe id="ytframe" src="https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&loop=1&playlist=${encodeURIComponent(id)}&enablejsapi=1&controls=1&rel=0" allow="autoplay; encrypted-media" title="Focus sound"></iframe>`;
+      $('#ytmin').onclick=()=>box.classList.toggle('min');
+      setTimeout(()=>ytCmd('setVolume',[Math.round(vol*100)]),2500);}
+    else ytCmd('playVideo');box.hidden=false;SND.kind=kind;return;}
   try{SND.ctx=SND.ctx||new (window.AudioContext||window.webkitAudioContext)();SND.ctx.resume&&SND.ctx.resume();}catch(e){return;}
-  const c=SND.ctx,g=c.createGain();g.gain.value=vol;g.connect(c.destination);SND.gain=g;
-  const src=(type)=>{const s=c.createBufferSource();s.buffer=noiseBuffer(c,type);s.loop=true;s.start();SND.nodes.push(s);return s;};
-  const filt=(t,f,q)=>{const x=c.createBiquadFilter();x.type=t;x.frequency.value=f;if(q)x.Q.value=q;SND.nodes.push(x);return x;};
-  const lfo=(rate,depth,target,base)=>{const o=c.createOscillator(),og=c.createGain();o.frequency.value=rate;og.gain.value=depth;o.connect(og);og.connect(target);target.value=base;o.start();SND.nodes.push(o,og);};
-  if(kind==='white'||kind==='pink'||kind==='brown'){src(kind).connect(g);}
-  else if(kind==='rain'){const s=src('white'),hp=filt('highpass',900),lp=filt('lowpass',7000);s.connect(hp);hp.connect(lp);lp.connect(g);
-    const s2=src('pink'),bp=filt('bandpass',2500,0.7),g2=c.createGain();g2.gain.value=.5;s2.connect(bp);bp.connect(g2);g2.connect(g);SND.nodes.push(g2);}
-  else if(kind==='ocean'){const s=src('brown'),lp=filt('lowpass',700),sw=c.createGain();s.connect(lp);lp.connect(sw);sw.connect(g);SND.nodes.push(sw);lfo(0.09,0.45,sw.gain,0.55);}
-  else if(kind==='fan'){const s=src('brown'),lp=filt('lowpass',350),g2=c.createGain();g2.gain.value=1.3;s.connect(lp);lp.connect(g2);g2.connect(g);SND.nodes.push(g2);
-    const h=c.createOscillator(),hg=c.createGain();h.type='sine';h.frequency.value=110;hg.gain.value=.015;h.connect(hg);hg.connect(g);h.start();SND.nodes.push(h,hg);}
-  else if(kind==='stream'){const s=src('pink'),bp=filt('bandpass',1300,0.9),sw=c.createGain();s.connect(bp);bp.connect(sw);sw.connect(g);SND.nodes.push(sw);lfo(0.7,0.25,sw.gain,0.8);}
+  const c=SND.ctx,g=c.createGain();g.gain.value=vol*0.8;g.connect(c.destination);SND.gain=g;
+  const s=c.createBufferSource();s.buffer=noiseBuffer(c,kind);s.loop=true;s.start();SND.nodes.push(s);
+  if(kind==='brown'){const lp=c.createBiquadFilter();lp.type='lowpass';lp.frequency.value=900;s.connect(lp);lp.connect(g);SND.nodes.push(lp);}else s.connect(g);
   SND.kind=kind;}
-/* plays while a focus session runs (or always, if chosen); pauses on breaks / pause */
+/* plays while a focus session runs (or always / during a 15-s preview); pauses on breaks, pause and waiting */
 function noiseTick(){const n=STATE.noise||{kind:'off',vol:.35,always:false};
-  const on=n.kind!=='off'&&(n.always||(T.mode==='timer'?T.phase==='work'&&T.running&&!T.waiting:T.running));
+  const on=n.kind!=='off'&&(n.always||Date.now()<(STATE.previewUntil||0)||(T.mode==='timer'?T.phase==='work'&&T.running&&!T.waiting:T.running));
   if(on)playNoise(n.kind,n.vol);else if(SND.kind!=='off')stopNoise();}
+function ytId(u){u=String(u||'').trim();const m=u.match(/(?:v=|youtu\.be\/|embed\/|live\/|shorts\/)([A-Za-z0-9_-]{11})/)||u.match(/^([A-Za-z0-9_-]{11})$/);return m?m[1]:'';}
 /* ⏳ alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
 function alarm5(){if(!S||!S.timer.sound||(S.app&&S.app.alert_sound===false))return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
   for(let i=0;i<6;i++){const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=i%2?1046:784;o.connect(g);g.connect(a.destination);
@@ -2558,8 +2624,10 @@ async function vFocus(m){
     <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
      ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
    <div class="row center">${ctrls}<button class="ghost ${STATE.bubbleOn?'bubon':''}" id="tPop" title="Borderless always-on-top timer that floats over every app — click to turn on/off">${bubbleLabel()}</button></div>
-   <div class="glass card noisebar"><span class="tipbadge">🎧 Focus sound</span><div class="row" style="margin:0;gap:6px;flex-wrap:wrap">${NOISES.map(([k,l])=>`<button class="chip ${((STATE.noise||{}).kind||'off')===k?'on':''}" data-noise="${k}" title="${k==='off'?'No sound':'Plays while a focus session runs, pauses on breaks'}">${l}</button>`).join('')}</div>
-    <input type="range" id="nvol" min="0" max="1" step="0.05" value="${(STATE.noise||{}).vol??.35}" title="Volume"><label class="swrow" style="margin:0" title="Keep playing during breaks and when no session runs"><input type="checkbox" id="nalw" ${(STATE.noise||{}).always?'checked':''}><span class="lbl">always</span></label></div>
+   <div class="glass card noisebar"><span class="tipbadge">🎧 Focus sound</span><div class="row" style="margin:0;gap:6px;flex-wrap:wrap">${soundList().map(([k,l])=>`<button class="chip ${((STATE.noise||{}).kind||'off')===k?'on':''}" data-noise="${esc(k)}" title="${k==='off'?'No sound':k.startsWith('file:')?'Your file in Dream App/sounds — plays while a focus session runs':k.startsWith('yt:')?'YouTube stream — plays while a focus session runs (right-click to remove)':'Generated noise — plays while a focus session runs'}">${esc(l)}</button>`).join('')}
+     <button class="chip" id="ytadd" title="Add a YouTube link: a lofi stream, 10-hour rain with birds, river, crickets…">➕ YouTube</button>
+     <button class="chip" id="sndhelp" title="Use your own recordings">📁 My files</button></div>
+    <input type="range" id="nvol" min="0" max="1" step="0.05" value="${(STATE.noise||{}).vol??.35}" title="Volume"><label class="swrow" style="margin:0" title="Keep playing during breaks and when no session runs"><input type="checkbox" role="switch" id="nalw" ${(STATE.noise||{}).always?'checked':''}><span class="lbl">always</span></label></div>
    ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
     <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}${step('revision','📝 Revision after each session','minutes · 0 = off')}</div>`:''}
@@ -2589,8 +2657,14 @@ async function vFocus(m){
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
   const nz=()=>STATE.noise=STATE.noise||{kind:'off',vol:.35,always:false};
+  if(!STATE.soundFiles){api('/api/sounds').then(f=>{STATE.soundFiles=f;if(f.length&&STATE.view==='focus')vFocus(m);}).catch(()=>{STATE.soundFiles=[];});}
+  const ya=$('#ytadd');if(ya)ya.onclick=()=>{const u=prompt('Paste a YouTube link (lofi stream, rain + birds, river, crickets…):');const id=ytId(u);if(!id)return u&&toast('That doesn’t look like a YouTube link','err');
+    const name=(prompt('Name it (e.g. Rain + birds):','')||'').trim().slice(0,30)||'YouTube '+id.slice(0,4);stations().push({id,name});nz().kind='yt:'+id;STATE.previewUntil=Date.now()+15000;uiSave();noiseTick();vFocus(m);};
+  const sh=$('#sndhelp');if(sh)sh.onclick=()=>notify('Put your own sound files (.mp3 .ogg .wav .m4a) in the folder Dream App\\sounds — rain with birds, river, crickets, lofi tracks. Free recordings: pixabay.com/sound-effects or freesound.org (check the licence). They show up here as 🎵 buttons after a refresh.',{title:'🎧 Your own focus sounds',icon:'📁',sticky:false});
+  m.querySelectorAll('[data-noise^="yt:"]').forEach(b=>b.oncontextmenu=e=>{e.preventDefault();const id=b.dataset.noise.slice(3);if(!confirm('Remove this YouTube sound?'))return;
+    STATE.stations=stations().filter(x=>x.id!==id);if(nz().kind===b.dataset.noise){STATE.noise.kind='off';stopNoise();}uiSave();vFocus(m);});
   m.querySelectorAll('[data-noise]').forEach(b=>b.onclick=()=>{nz().kind=b.dataset.noise;uiSave();
-    if(b.dataset.noise!=='off'&&!(T.running&&T.phase==='work')&&!STATE.noise.always){playNoise(b.dataset.noise,STATE.noise.vol);setTimeout(noiseTick,2500);toast('🎧 Preview — it plays while you focus');}
+    if(b.dataset.noise!=='off'&&!(T.running&&T.phase==='work')&&!STATE.noise.always){STATE.previewUntil=Date.now()+15000;noiseTick();toast('🎧 15-second preview — it plays while you focus');}
     else noiseTick();m.querySelectorAll('[data-noise]').forEach(x=>x.classList.toggle('on',x===b));});
   const nv=$('#nvol');if(nv)nv.oninput=()=>{nz().vol=+nv.value;if(SND.gain)SND.gain.gain.value=+nv.value;uiSave();};
   const na=$('#nalw');if(na)na.onchange=()=>{nz().always=na.checked;uiSave();noiseTick();};
@@ -2839,7 +2913,7 @@ async function vQuiz(m){
   else if(STATE.qf!=='all')show=show.filter(x=>st(x.q)===STATE.qf);
   const badge=q=>{const s=st(q);return s==='new'?'<span class="qbadge qb-new">🆕 Not attempted</span>':`<span class="qbadge qb-${s}">${s==='low'?'🔴':s==='mid'?'🟡':'✅'} Last ${q.last}%</span>`;};
   m.innerHTML=`<div class="view"><h1 class="page">Quiz</h1><div class="sub">Scores go to the Sunday review. Every missed question becomes a flashcard automatically.</div>
-   <div class="row" style="margin:0 0 8px"><label class="swrow" title="Each quiz gets a time limit from its questions' difficulty (easy ~45 s · medium ~75 s · hard ~2 min per question). The clock can't be paused; when it runs out, unanswered questions count as missed."><input type="checkbox" id="qtim" ${STATE.qtimer?'checked':''}><span>⏱ Timed mode (exam practice)</span></label></div>
+   <div class="row" style="margin:0 0 8px"><label class="swrow" title="Each quiz gets a time limit from its questions' difficulty (easy ~45 s · medium ~75 s · hard ~2 min per question). The clock can't be paused; when it runs out, unanswered questions count as missed."><input type="checkbox" role="switch" id="qtim" ${STATE.qtimer?'checked':''} aria-checked="${!!STATE.qtimer}"><span>⏱ Timed mode (exam practice)</span><span class="swstate">${STATE.qtimer?'ON':'OFF'}</span></label></div>
    <div class="row qcourses">${['all',...courses].map(c=>`<button class="chip ${STATE.qc===c?'on':''}" data-qc="${esc(c)}">${c==='all'?'📚 All courses':'🎓 '+esc(c)} <span class="lbl">${c==='all'?list.length:list.filter(q=>course(q)===c).length}</span></button>`).join('')}</div>
    <div class="doctools"><div class="seg">${[['focus','🎯 Focus first'],['new',`🆕 New (${cnt('new')})`],['low',`🔴 Below 70% (${cnt('low')})`],['mid',`🟡 70–84% (${cnt('mid')})`],['good',`✅ 85%+ (${cnt('good')})`],['all','📋 All']].map(([k,l])=>`<button data-qf="${k}" class="${STATE.qf===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div class="grid">${show.map(({q,k})=>`<div class="glass card clickable qcard qs-${st(q)}" data-k="${k}">
@@ -2978,12 +3052,12 @@ async function vSettings(m){
        <label>&nbsp;<button class="ghost" id="s-perm" type="button">Allow</button></label></div>
        <div class="lbl small">Each sync checks for file changes and your schedule, and alerts you when a routine block or reminder starts.</div></div>
       <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
-       <label class="swrow"><input type="checkbox" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
-       <label class="swrow"><input type="checkbox" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
        <div class="lbl" style="margin:10px 0 6px">⏰ Countdown alerts in a focus session (minutes left)</div>
        <div class="row" style="margin:0;gap:8px">${[30,20,15,10,5,3,2,1].map(n=>`<label class="chipck"><input type="checkbox" data-al="${n}" ${((s.app||{}).alerts_focus||[10,5,1]).includes(n)?'checked':''}><span>${n} min</span></label>`).join('')}</div>
-       <label class="swrow"><input type="checkbox" id="s-albr" ${(s.app||{}).alert_break!==false?'checked':''}><span>☕ Alert 1 minute before a break ends</span></label>
-       <label class="swrow"><input type="checkbox" id="s-alsnd" ${(s.app||{}).alert_sound!==false?'checked':''}><span>🔊 Play a 2-second chime with each alert</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-albr" ${(s.app||{}).alert_break!==false?'checked':''}><span>☕ Alert 1 minute before a break ends</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-alsnd" ${(s.app||{}).alert_sound!==false?'checked':''}><span>🔊 Play a 2-second chime with each alert</span></label>
        <div class="lbl small" style="margin-top:8px">Notifications only come while the app is open (minimised counts). The bubble closes a few seconds after you close the app.</div></div>
       <div class="glass card"><h3>Study targets (hours)</h3><div class="form">
        <label>Weekday<input id="s-tw" type="number" step="0.25" value="${s.targets.weekday}"></label><label>Saturday<input id="s-ts" type="number" step="0.25" value="${s.targets.sat}"></label>

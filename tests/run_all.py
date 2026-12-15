@@ -368,6 +368,14 @@ def api(S):
     dl2 = json.loads(ADMIN.get("/api/doubts")[1])
     check(S, "❓ the new doubt is listed as waiting (not answered)", len(dl2) == 2 and not dl2[1]["answered"])
     check(S, "❓ can't add doubts outside notes/", ADMIN.post("/api/doubts", {"note": "notes/../CLAUDE.md", "q": "hack hack"})[0] == 400)
+    # 🎧 sounds folder
+    os.makedirs(os.path.join(TAPP, "sounds"), exist_ok=True)
+    open(os.path.join(TAPP, "sounds", "rain-birds.mp3"), "wb").write(b"ID3fake")
+    open(os.path.join(TAPP, "sounds", "notes.txt"), "w").write("x")
+    check(S, "🎧 /api/sounds lists audio files only", json.loads(ADMIN.get("/api/sounds")[1]) == ["rain-birds.mp3"])
+    st, body, h = ADMIN.get("/sounds/rain-birds.mp3")
+    check(S, "🎧 a sound file is served as audio", st == 200 and body == b"ID3fake" and "audio/mpeg" in h.get("Content-Type", ""))
+    check(S, "🎧 sounds can't escape the folder / need sign-in", ADMIN.get("/sounds/..%2Fdreamapp.py")[0] == 404 and Client().get("/sounds/rain-birds.mp3")[0] == 401)
     # ⏱ timed quiz result line
     ADMIN.post("/api/quiz-result", {"quiz": "Dream App/quizzes/t-set1.md", "score": 1, "total": 1, "missed": [], "timed": True, "used": 75, "limit": 90})
     check(S, "⏱ timed quiz result records time used / limit", "⏱ timed 1:15 of 1:30" in M.read(M.A("quizzes/_results.md")))

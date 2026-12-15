@@ -24,3 +24,5 @@ config/webauthn.json
 config/.shortcuts-v*
 config/.handoff.json
 config/server.log
+sounds/*
+!sounds/README.md

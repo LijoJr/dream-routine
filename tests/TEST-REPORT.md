@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-16 00:17 · Linux · Python 3.10.12 · quick
+Run: 2026-12-16 00:36 · Linux · Python 3.10.12 · quick
 
-**254/254 passed**
+**265/265 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 82.4 ms each |
-| timer push round-trip (app → server) | 2.2 ms avg |
-| bubble button render (cached after first) | 511 ms |
-| load /api/sync | 247 req/s · p50 55.3 ms · p95 291.8 · p99 404.4 · errors 0 |
-| single client /api/sync | p50 2.5 ms · p95 19.0 ms |
-| load heavy pages | 91 req/s · p50 86.4 ms · p95 230.0 · errors 0 |
-| page load | 189 KB in 3.3 ms |
-| stress burst (150 parallel) | 1000 req · 157 req/s · p99 2875 ms · max 4811 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 2847 requests · errors 0 · memory 33→33 MB |
+| ES256 verify (pure Python) | 18.7 ms each |
+| timer push round-trip (app → server) | 1.1 ms avg |
+| bubble button render (cached after first) | 154 ms |
+| load /api/sync | 918 req/s · p50 19.9 ms · p95 29.7 · p99 40.2 · errors 0 |
+| single client /api/sync | p50 1.1 ms · p95 2.0 ms |
+| load heavy pages | 176 req/s · p50 43.8 ms · p95 125.3 · errors 0 |
+| page load | 197 KB in 2.5 ms |
+| stress burst (150 parallel) | 1000 req · 353 req/s · p99 1563 ms · max 2113 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3282 requests · errors 0 · memory 34→34 MB |
 
 ## 1 · Unit
 
@@ -123,6 +123,9 @@ Run: 2026-12-16 00:17 · Linux · Python 3.10.12 · quick
 - ✅ ❓ add a new doubt → new row waiting for Claude's answer, table stays intact
 - ✅ ❓ the new doubt is listed as waiting (not answered)
 - ✅ ❓ can't add doubts outside notes/
+- ✅ 🎧 /api/sounds lists audio files only
+- ✅ 🎧 a sound file is served as audio
+- ✅ 🎧 sounds can't escape the folder / need sign-in
 - ✅ ⏱ timed quiz result records time used / limit
 - ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
 - ✅ start with Windows (background service) is on by default
@@ -276,10 +279,18 @@ Run: 2026-12-16 00:17 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ ➕ last 5 minutes → +1 and +2 buttons appear
 - ✅ 🖥️ ➕ +2 adds 2 minutes
 - ✅ 🖥️ ➕ with plenty of time left, no +1/+2 (just +5/+10)
-- ✅ 🖥️ 🎧 focus sounds offered (white, pink, brown, rain, ocean, fan, stream)
+- ✅ 🖥️ 🎧 focus sounds: your files + YouTube streams (lofi radio built in) + brown/white noise
+- ✅ 🖥️ 🎧 sound files from Dream App/sounds appear as buttons
 - ✅ 🖥️ 🎧 choosing a sound is remembered
+- ✅ 🖥️ 🎧 preview lasts 15 s (not half a second)
+- ✅ 🖥️ 🎧 YouTube link parsing
 - ✅ 🖥️ ⏱ timed quiz shows a clock and a difficulty level
 - ✅ 🖥️ ⏱ difficulty sets the time: (hard) tag = 120 s, (easy) = 45 s
+- ✅ 🖥️ 🔒 money amounts are wrapped as private (₹6 LPA, ₹41,881), IP ranges are not
+- ✅ 🖥️ 🔒 hidden by default on start
+- ✅ 🖥️ 👁 the eye button shows them
+- ✅ 🖥️ 💬 hover shows a readable tooltip (our own box, native black box suppressed)
+- ✅ 🖥️ 🔘 quiz timer is an ON/OFF switch (role=switch) with a state label
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher
