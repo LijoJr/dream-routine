@@ -1776,11 +1776,10 @@ body::before{content:"";position:fixed;inset:-25%;background:var(--wall);z-index
 <div id="app" hidden>
  <aside id="side" class="glass"><div class="brand"><span class="wm-logo"><svg viewBox="0 0 24 24" width="16" height="16" fill="#fff"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></span><span class="wm-text"><b>Dream</b> Routine</span></div><div id="navlist"></div>
   <div class="sidefoot">
-   <div class="seg" id="themeseg"><button data-t="light">Light</button><button data-t="dark">Dark</button><button data-t="system">Auto</button></div>
    <div id="sync"><span class="dot ok"></span>Synced <span id="synclbl"></span></div>
-   <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="restartbtn" title="Restart the app — loads the latest version (stays signed in)" style="padding:5px 9px;font-size:12px">🔄</button><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
+   <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
   </div></aside>
- <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><button class="ghost" id="privbtn" title="Privacy mode: money amounts, salary and other personal figures are hidden (•••••). Click to show / hide them.">🙈 Hidden</button><button class="ghost" id="reportbtn" title="Something wrong or unclear on this page? Report it — Claude fixes it">🚩 Report</button><div id="clock">--:--</div></header><main id="main"></main></div>
+ <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><button class="ghost" id="reportbtn" title="Something wrong or unclear on this page? Report it — Claude fixes it">🚩 Report</button><div id="clock">--:--</div></header><main id="main"></main></div>
 </div>
 <div id="toasts"></div>
 <script>
@@ -1818,7 +1817,7 @@ function maskPrivate(root){if(!root)return;const w=document.createTreeWalker(roo
         const sp=document.createElement('span');sp.className='priv';sp.textContent=mm[0];frag.appendChild(sp);last=mm.index+mm[0].length;if(!mm[0])RE.lastIndex++;}
       if(last<part.length)frag.appendChild(document.createTextNode(part.slice(last)));});
     n.parentNode.replaceChild(frag,n);});}
-function setReveal(on){STATE.reveal=!!on;document.body.classList.toggle('reveal',STATE.reveal);const b=$('#privbtn');
+function setReveal(on){STATE.reveal=!!on;document.body.classList.toggle('reveal',STATE.reveal);const b=$('#s-priv');if(b)b.checked=!STATE.reveal;
   if(b){b.textContent=STATE.reveal?'👁 Shown':'🙈 Hidden';b.classList.toggle('on',STATE.reveal);}}
 document.addEventListener('click',e=>{const p=e.target.closest&&e.target.closest('.priv');if(p&&e.altKey){p.classList.toggle('peek');e.preventDefault();}},true);
 /* 💬 our own tooltip: native "title" boxes render as an unreadable black box in the app window */
@@ -2034,8 +2033,8 @@ async function boot(){
   setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
-  $('#privbtn').onclick=()=>setReveal(!STATE.reveal);setReveal(false);
-  $('#restartbtn').onclick=()=>restartApp();$('#reportbtn').onclick=()=>openReport();
+  setReveal(false);  /* privacy: hidden on every start; switch in Settings → 🔒 Privacy */
+  $('#reportbtn').onclick=()=>openReport();
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
   if(S.notifications&&'Notification' in window&&Notification.permission==='default')toast('Tip: Settings → enable desktop notifications for schedule alerts');
@@ -3051,6 +3050,12 @@ async function vSettings(m){
        <label class="wide">Desktop notifications<select id="s-not"><option value="1" ${s.notifications?'selected':''}>On</option><option value="0" ${!s.notifications?'selected':''}>Off</option></select></label>
        <label>&nbsp;<button class="ghost" id="s-perm" type="button">Allow</button></label></div>
        <div class="lbl small">Each sync checks for file changes and your schedule, and alerts you when a routine block or reminder starts.</div></div>
+      <div class="glass card"><h3>🔒 Privacy</h3>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-priv" ${STATE.reveal?'':'checked'}><span>🙈 Hide money &amp; personal figures (₹ amounts, LPA, salary, Money page numbers, <code class="nopriv">[[private: …]]</code> text)</span></label>
+       <div class="lbl small">Always hidden again when the app starts. Alt+click a hidden value to peek at just that one.</div></div>
+      <div class="glass card"><h3>🔄 App</h3><div class="row" style="margin:0;align-items:center"><span class="lbl">Version <b id="s-ver">…</b></span><span style="flex:1"></span>
+       <button class="ghost" id="s-restart" title="Restart the app server and reload — loads the latest version; you stay signed in">🔄 Restart app</button></div>
+       <div class="lbl small">When a new version is ready, a banner offers the restart automatically.</div></div>
       <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
        <label class="swrow"><input type="checkbox" role="switch" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
        <label class="swrow"><input type="checkbox" role="switch" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
@@ -3079,6 +3084,9 @@ async function vSettings(m){
      </div></div>
      <div class="savebar"><button id="s-save">Save</button><button class="ghost" id="s-cancel">Discard changes</button></div></div>`;
     const live=()=>applyTheme(s);
+    $('#s-priv').onchange=e=>{setReveal(!e.target.checked);toast(e.target.checked?'🙈 Personal figures hidden':'👁 Personal figures shown — hidden again on the next start');};
+    $('#s-restart').onclick=()=>restartApp();
+    api('/api/version').then(v=>{const el=$('#s-ver');if(el)el.textContent=v.version||'?';}).catch(()=>{});
     m.querySelectorAll('#s-theme button').forEach(b=>b.onclick=()=>{s.theme=b.dataset.t;draw();live();});
     $('#s-a1').oninput=e=>{s.accent=e.target.value;live();};$('#s-a2').oninput=e=>{s.accent2=e.target.value;live();};
     m.querySelectorAll('[data-pal]').forEach(el=>el.onclick=()=>{[s.accent,s.accent2]=PAL[+el.dataset.pal];draw();live();});

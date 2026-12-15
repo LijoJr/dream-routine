@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-16 00:36 · Linux · Python 3.10.12 · quick
+Run: 2026-12-16 01:10 · Linux · Python 3.10.12 · quick
 
-**265/265 passed**
+**267/267 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 18.7 ms each |
-| timer push round-trip (app → server) | 1.1 ms avg |
-| bubble button render (cached after first) | 154 ms |
-| load /api/sync | 918 req/s · p50 19.9 ms · p95 29.7 · p99 40.2 · errors 0 |
-| single client /api/sync | p50 1.1 ms · p95 2.0 ms |
-| load heavy pages | 176 req/s · p50 43.8 ms · p95 125.3 · errors 0 |
-| page load | 197 KB in 2.5 ms |
-| stress burst (150 parallel) | 1000 req · 353 req/s · p99 1563 ms · max 2113 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3282 requests · errors 0 · memory 34→34 MB |
+| ES256 verify (pure Python) | 50.1 ms each |
+| timer push round-trip (app → server) | 2.5 ms avg |
+| bubble button render (cached after first) | 184 ms |
+| load /api/sync | 526 req/s · p50 28.4 ms · p95 75.3 · p99 197.3 · errors 0 |
+| single client /api/sync | p50 1.8 ms · p95 2.9 ms |
+| load heavy pages | 146 req/s · p50 57.5 ms · p95 156.7 · errors 0 |
+| page load | 198 KB in 2.8 ms |
+| stress burst (150 parallel) | 1000 req · 261 req/s · p99 1730 ms · max 2506 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3189 requests · errors 0 · memory 38→38 MB |
 
 ## 1 · Unit
 
@@ -287,8 +287,10 @@ Run: 2026-12-16 00:36 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ ⏱ timed quiz shows a clock and a difficulty level
 - ✅ 🖥️ ⏱ difficulty sets the time: (hard) tag = 120 s, (easy) = 45 s
 - ✅ 🖥️ 🔒 money amounts are wrapped as private (₹6 LPA, ₹41,881), IP ranges are not
-- ✅ 🖥️ 🔒 hidden by default on start
-- ✅ 🖥️ 👁 the eye button shows them
+- ✅ 🖥️ 🔒 hidden by default on start, no privacy button in the top bar
+- ✅ 🖥️ ⚙️ Settings has 🔒 Privacy (switch on = hidden) and 🔄 App (Restart + version)
+- ✅ 🖥️ 👁 switching it off shows the figures
+- ✅ 🖥️ 🧹 sidebar no longer has the theme switch or the restart button (both in Settings)
 - ✅ 🖥️ 💬 hover shows a readable tooltip (our own box, native black box suppressed)
 - ✅ 🖥️ 🔘 quiz timer is an ON/OFF switch (role=switch) with a state label
 - ✅ 🖥️ no JavaScript errors on the page

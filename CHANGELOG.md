@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v5.0.1 — 2026-12-16
+- change (his ask): tidier chrome — settings live in Settings. Moved: 🙈/👁 privacy toggle → Settings → 🔒 Privacy (switch); 🔄 restart → Settings → 🔄 App (with the version number); the Light/Dark/Auto switch under the sidebar is gone (Settings → Appearance already has it). Stays where it is because it acts on what's on screen: 🚩 Report (top bar), 🫧 Bubble (Focus page), Sign out + sync status (sidebar); the "new version" banner still appears by itself
+- test: 267 checks
+
 ## v5.0.0 — 2026-12-16
 - fix: 💬 hover help showed an empty black box (the browser's native tooltip in the app window) — the app now draws its own readable tooltip (glass card, light/dark), for every element that has hover help
 - feat: 🎧 focus sounds v2 — real sounds instead of synthetic ones: your own recordings dropped in `Dream App/sounds` (rain + birds, river, crickets, lofi… shown as 🎵 buttons), ➕ YouTube streams you paste (Lofi Girl radio built in; right-click to remove) in a small player, plus brown/white noise. Preview now lasts 15 s (was cut after half a second). Audio files stay out of Git
