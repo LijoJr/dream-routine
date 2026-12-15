@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.7.0 — 2026-12-15
+- feat: 🚩 Report button in the top bar on every page — say what's wrong (❌ wrong answer · 🤔 unclear · ✏️ typo · 🕳️ missing · 🐞 bug · 💡 idea) with a comment. On a quiz question or flashcard it records exactly which one (file · Q number · the text). Saved to `inbox/reports.md`; Claude checks every open report each session, fixes the source and ticks it; the dialog shows your open and recently fixed reports
+- test: 234 checks (+ report API + browser flow); load test now checks one-window latency (real use) separately from the 20-client stress number
+
 ## v4.6.0 — 2026-12-11
 - fix: "localhost refused to connect" when Edge brought back an app window (after a restart/sleep, or Edge waking a sleeping window) while the app server wasn't running
   - new Settings → App & bubble → 🪟 "Start the background service when Windows starts" (on by default): a "Dream Routine (background)" shortcut in the Startup folder starts the server at sign-in, no window

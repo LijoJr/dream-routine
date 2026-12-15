@@ -25,6 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const w = dom.window, ev = s => w.eval(s);
   for (let i = 0; i < 50 && !ev("typeof S!=='undefined'&&S"); i++) await sleep(100);
   check("page boots and signs in with the session cookie", ev("!!S"), errors.join(" | "));
+  await sleep(1000); { const b = w.document.getElementById("drpop"); if (b) b.hidden = true; }  // close the sign-in tips popup first
   const popup = () => { const b = w.document.getElementById("drpop"); return b && !b.hidden ? b.textContent : ""; };
 
   // 1. break ends → "Break over" waits; starting the session closes the popup
