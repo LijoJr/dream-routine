@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-15 23:57 · Linux · Python 3.10.12 · quick
+Run: 2026-12-16 00:17 · Linux · Python 3.10.12 · quick
 
-**240/240 passed**
+**254/254 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 20.5 ms each |
-| timer push round-trip (app → server) | 1.0 ms avg |
-| bubble button render (cached after first) | 158 ms |
-| load /api/sync | 491 req/s · p50 24.3 ms · p95 162.8 · p99 223.4 · errors 0 |
-| single client /api/sync | p50 1.5 ms · p95 2.7 ms |
-| load heavy pages | 161 req/s · p50 47.9 ms · p95 126.5 · errors 0 |
-| page load | 176 KB in 1.7 ms |
-| stress burst (150 parallel) | 1000 req · 273 req/s · p99 1853 ms · max 2508 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3330 requests · errors 0 · memory 32→32 MB |
+| ES256 verify (pure Python) | 82.4 ms each |
+| timer push round-trip (app → server) | 2.2 ms avg |
+| bubble button render (cached after first) | 511 ms |
+| load /api/sync | 247 req/s · p50 55.3 ms · p95 291.8 · p99 404.4 · errors 0 |
+| single client /api/sync | p50 2.5 ms · p95 19.0 ms |
+| load heavy pages | 91 req/s · p50 86.4 ms · p95 230.0 · errors 0 |
+| page load | 189 KB in 3.3 ms |
+| stress burst (150 parallel) | 1000 req · 157 req/s · p99 2875 ms · max 4811 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 2847 requests · errors 0 · memory 33→33 MB |
 
 ## 1 · Unit
 
@@ -118,6 +118,12 @@ Run: 2026-12-15 23:57 · Linux · Python 3.10.12 · quick
 - ✅ 🚩 empty comment rejected
 - ✅ 🚩 /api/reports lists open and fixed, newest first
 - ✅ 🚩 reports need sign-in
+- ✅ ❓ doubts read from the notes' doubts table (course AZ-700, answered, to revisit)
+- ✅ ❓ mark a doubt solved
+- ✅ ❓ add a new doubt → new row waiting for Claude's answer, table stays intact
+- ✅ ❓ the new doubt is listed as waiting (not answered)
+- ✅ ❓ can't add doubts outside notes/
+- ✅ ⏱ timed quiz result records time used / limit
 - ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
 - ✅ start with Windows (background service) is on by default
 - ✅ app settings save; alert minutes cleaned (1–30, sorted, junk dropped)
@@ -266,6 +272,14 @@ Run: 2026-12-15 23:57 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 📌 choices are saved for the next app start
 - ✅ 🖥️ 🏷️ hovering AZ-700 explains it (Azure Network Engineer Associate)
 - ✅ 🖥️ 🏷️ hovering CKA explains it (Certified Kubernetes Administrator)
+- ✅ 🖥️ ❓ Mistakes & doubts → Doubts tab lists doubts with a hidden answer
+- ✅ 🖥️ ➕ last 5 minutes → +1 and +2 buttons appear
+- ✅ 🖥️ ➕ +2 adds 2 minutes
+- ✅ 🖥️ ➕ with plenty of time left, no +1/+2 (just +5/+10)
+- ✅ 🖥️ 🎧 focus sounds offered (white, pink, brown, rain, ocean, fan, stream)
+- ✅ 🖥️ 🎧 choosing a sound is remembered
+- ✅ 🖥️ ⏱ timed quiz shows a clock and a difficulty level
+- ✅ 🖥️ ⏱ difficulty sets the time: (hard) tag = 120 s, (easy) = 45 s
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

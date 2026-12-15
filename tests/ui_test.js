@@ -172,6 +172,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const deckBtn = [...d3.querySelectorAll("[data-deck]")].find(b => b.dataset.deck !== "all");
   if (deckBtn) { const dk = deckBtn.dataset.deck; deckBtn.click(); await sleep(300); ev("go('today')"); await sleep(700); ev("go('cards')"); await sleep(1000);
     check("📌 flashcards remember the deck", (d3.querySelector(`[data-deck="${dk}"]`) || {}).classList.contains("on"), dk); }
+  // 15. ❓ doubts tab, ➕1/2 in the last 5 min, 🎧 sounds, ⏱ timed quiz
+  ev("STATE.mtab='doubts';STATE.df='all';go('mistakes')"); await sleep(1200);
+  check("❓ Mistakes & doubts → Doubts tab lists doubts with a hidden answer", w.document.querySelector(".dcard details") && /Doubts/.test(w.document.querySelector(".mdtabs .on").textContent));
+  ev("STATE.mtab='mistakes';Object.assign(T,{mode:'timer',phase:'work',running:true,waiting:false,warned:[10,5,1],ext:0,endAt:Date.now()+200000});tsave();go('focus')"); await sleep(1200);
+  check("➕ last 5 minutes → +1 and +2 buttons appear", w.document.getElementById("tExt1") && w.document.getElementById("tExt2"));
+  ev("STATE.lastAct=0;"); w.document.getElementById("tExt2").click(); await sleep(200);
+  check("➕ +2 adds 2 minutes", ev("T.ext===2"));
+  ev("Object.assign(T,{endAt:Date.now()+20*60000});tsave();go('focus')"); await sleep(1000);
+  check("➕ with plenty of time left, no +1/+2 (just +5/+10)", !w.document.getElementById("tExt1") && w.document.getElementById("tExt5"));
+  check("🎧 focus sounds offered (white, pink, brown, rain, ocean, fan, stream)", w.document.querySelectorAll("[data-noise]").length === 8);
+  w.document.querySelector('[data-noise="rain"]').click(); await sleep(200);
+  check("🎧 choosing a sound is remembered", ev("STATE.noise.kind") === "rain" && JSON.parse(ev("localStorage.getItem('dr_ui')")).noise.kind === "rain");
+  ev("resetTimer(true);STATE.qtimer=true;");
+  if (qrel) {
+    ev(`runQuiz(document.getElementById('main'),${JSON.stringify(qrel)})`); await sleep(1000);
+    check("⏱ timed quiz shows a clock and a difficulty level", w.document.getElementById("qclock") && /Easy|Medium|Hard/.test(w.document.querySelector(".sub").textContent));
+    check("⏱ difficulty sets the time: (hard) tag = 120 s, (easy) = 45 s", ev("qSeconds({q:'x (hard)',opts:[]})") === 120 && ev("qSeconds({q:'x (easy)',opts:[]})") === 45);
+  }
+  ev("STATE.qtimer=false;");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

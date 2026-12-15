@@ -42,6 +42,14 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.9.0 — 2026-12-16
+- feat: ❓ "Mistakes & doubts" menu — tabs ❌ Mistakes | ❓ Doubts. Doubts come from the "My doubts" tables in your notes: course filter, 🟡 To revisit / ✅ Solved / ⏳ Waiting, the answer stays hidden until you tap "👁 Show the answer" (recall first), then "✅ Got it" or "🔁 Still unsure" (saved in data/doubts.json). ➕ New doubt adds a row to the note; Claude answers ⏳ rows next session
+- feat: ➕ +1 and +2 minute buttons appear only in the last 5 minutes of a focus session (Focus page and the bubble card/menu)
+- feat: 🎧 focus sounds on the Focus page — white, pink, brown noise, rain, ocean, fan, stream (generated live, no downloads), volume, plays while a focus session runs and pauses on breaks (or "always"); remembered
+- feat: ⏱ timed quiz mode (switch on the Quiz page): each quiz gets a limit from its questions' difficulty — (easy)/(medium)/(hard) tags = 45 s / 75 s / 2 min per question, otherwise estimated from length, options and multi-answer; the clock can't be paused, time up = unanswered count as missed; time used goes into _results.md
+- parked for after the exam (02 backlog): hover help on every control, privacy mode with 👁 toggle
+- test: 254 checks
+
 ## v4.8.0 — 2026-12-16
 - feat: 🎓 Quiz has two filter levels like Flashcards — first the course (📚 All · 🎓 AZ-700 · AZ-400 · …, taken from the file name, wrong-answer banks included), then the status (🎯 Focus first · 🆕 New · 🔴 · 🟡 · ✅ · 📋 All); counts follow the chosen course
 - feat: 🏷️ hover any course code anywhere (chips, decks, mind map, labels) to see what it is — e.g. AZ-700 → "Designing and Implementing Microsoft Azure Networking Solutions → Azure Network Engineer Associate", CKA → "Certified Kubernetes Administrator"

@@ -271,6 +271,79 @@ def list_reports():
     return out[::-1]
 
 
+# ❓ doubts (his ask, Dec 16): rows of every "## My doubts" table in notes/*.md + his revisit status in data/doubts.json
+DOUBTS_REL = A("data/doubts.json")
+
+
+def doubt_key(note, q):
+    return hashlib.sha1((note + "|" + re.sub(r"\s+", " ", q).strip()).encode("utf-8")).hexdigest()[:10]
+
+
+def list_doubts():
+    try:
+        st = json.loads(read(DOUBTS_REL, "{}") or "{}")
+    except Exception:
+        st = {}
+    out = []
+    for rel in md_files("notes"):
+        lines = read(rel).splitlines()
+        for i, ln in enumerate(lines):
+            if ln.startswith("#") and "doubt" in ln.lower():
+                h, rows = _md_table_rows(lines, i + 1)
+                for r in rows:
+                    q = r[0].strip() if r else ""
+                    if not q:
+                        continue
+                    k = doubt_key(rel, q)
+                    ans = r[1].strip() if len(r) > 1 else ""
+                    out.append({"key": k, "note": rel, "course": os.path.basename(rel)[:-3].split("-mind")[0].upper(),
+                                "q": q, "a": ans, "ex": r[2].strip() if len(r) > 2 else "",
+                                "answered": bool(ans) and not ans.startswith("⏳"), **st.get(k, {"status": "revisit"})})
+                break
+    return out
+
+
+def doubt_set(b):
+    k = str(b.get("key", ""))
+    if not re.match(r"^[0-9a-f]{10}$", k):
+        raise ValueError("bad key")
+    status = b.get("status") if b.get("status") in ("revisit", "solved") else "revisit"
+    try:
+        st = json.loads(read(DOUBTS_REL, "{}") or "{}")
+    except Exception:
+        st = {}
+    cur = st.get(k, {})
+    st[k] = {"status": status, "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+             "reviews": int(cur.get("reviews", 0)) + 1}
+    write(DOUBTS_REL, json.dumps(st, indent=1))
+    return st[k]
+
+
+def doubt_add(b):
+    """Add a new doubt as a row in the note's doubts table, answer = ⏳ (Claude answers it next session)."""
+    rel = str(b.get("note", "notes/az-700.md")).replace("\\", "/")
+    if not (rel.startswith("notes/") and rel.endswith(".md") and writable(rel)):
+        raise ValueError("pick a notes file")
+    q = re.sub(r"\s+", " ", str(b.get("q", ""))).replace("|", "/").strip()[:300]
+    if len(q) < 5:
+        raise ValueError("write the doubt (a few words at least)")
+    lines = read(rel).splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith("#") and "doubt" in ln.lower():
+            j = i + 1
+            while j < len(lines) and not lines[j].lstrip().startswith("|"):
+                j += 1
+            while j < len(lines) and lines[j].lstrip().startswith("|"):
+                j += 1
+            lines.insert(j, f"| {q} | ⏳ waiting for Claude's answer | |")
+            break
+    else:
+        lines += ["", "## My doubts (short answer + example), newest last", "", "| Doubt | Short answer | Example |", "|---|---|---|",
+                  f"| {q} | ⏳ waiting for Claude's answer | |"]
+    write(rel, "\n".join(lines) + "\n")
+    return {"ok": True}
+
+
 def parse_tips():
     """Dream App/tips/tips.md -> [{"name": section, "tips": [...]}]. Missing file -> []."""
     path = os.path.join(APP_DIR, "tips", "tips.md")
@@ -301,12 +374,12 @@ SESSIONS = {}
 # 🫧 desktop bubble widget (tools/timer_widget.pyw): the browser pushes its timer state here every second,
 # the widget reads it with a per-run token (config/widget.token) and can queue simple commands.
 WIDGET = {"state": {}, "cmds": [], "token": secrets.token_urlsafe(24)}
-WIDGET_CMDS = {"pause", "resume", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage", "distract"}
+WIDGET_CMDS = {"pause", "resume", "ext1", "ext2", "ext5", "ext10", "go", "start", "skip", "bubbleoff", "focuspage", "distract"}
 FAILS = []
 LOCK = threading.Lock()
 FILE_LOCK = threading.RLock()
 MUTATING = {"/api/settings", "/api/timer", "/api/sessions", "/api/save", "/api/card", "/api/quiz-result", "/api/log",
-            "/api/inbox", "/api/focus", "/api/agenda/check", "/api/report", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
+            "/api/inbox", "/api/focus", "/api/agenda/check", "/api/report", "/api/doubts", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
 
 
 def auth_exists():
@@ -906,7 +979,11 @@ def quiz_result(b):
     if not read(A("quizzes/_results.md")):
         write(A("quizzes/_results.md"), "# Quiz results — app-written; Claude reads these at the Sunday review\n\n")
     names = "; ".join(m["q"].splitlines()[0][:80] for m in missed) or "none"
-    append(A("quizzes/_results.md"), f"- {now} | {b.get('quiz')} | {b.get('score')}/{b.get('total')} | missed: {names}\n")
+    timing = ""
+    if b.get("timed"):
+        used, limit = int(b.get("used", 0)), int(b.get("limit", 0))
+        timing = f" | ⏱ timed {used // 60}:{used % 60:02d} of {limit // 60}:{limit % 60:02d}" + (" (time ran out)" if b.get("timeout") else "")
+    append(A("quizzes/_results.md"), f"- {now} | {b.get('quiz')} | {b.get('score')}/{b.get('total')} | missed: {names}{timing}\n")
     if missed:
         rel = A("flashcards/quiz-misses.md")
         cur = read(rel)
@@ -1121,6 +1198,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(parse_quiz(q.get("path", [""])[0]))
             if p == "/api/labs":
                 return self._json(scan_labs())
+            if p == "/api/doubts":
+                return self._json(list_doubts())
             if p == "/api/reports":
                 return self._json(list_reports())
             if p == "/api/agenda":
@@ -1298,6 +1377,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(400, str(e))
                 write(A("config/settings.json"), json.dumps(st, indent=2, ensure_ascii=False))
                 return self._json(st["timer"])
+            if p == "/api/doubts":
+                try:
+                    return self._json(doubt_add(b) if b.get("q") else doubt_set(b))
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
             if p == "/api/report":
                 try:
                     return self._json({"ok": True, "line": add_report(b)})
@@ -1553,6 +1637,11 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .repcard{max-width:560px}.repwhere{background:var(--card2);border-radius:10px;padding:8px 12px;margin:6px 0 10px;text-align:left}
 .repkinds{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.repcard textarea{width:100%;border-radius:10px;padding:10px 12px;font:inherit;background:var(--field);color:var(--text);border:1px solid var(--line2);resize:vertical}
 .replist{margin-top:12px;text-align:left;border-top:1px solid var(--line);padding-top:8px;max-height:180px;overflow:auto}.repitem{font-size:12.5px;padding:3px 0}.repitem.done{opacity:.6}
+.mdtabs{max-width:320px;margin:0 0 12px}.dadd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dadd input{flex:1;min-width:260px}
+.dcard .dq{font-size:15.5px;font-weight:600;margin-bottom:6px}.dcard details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}.dcard .da,.dcard .dex{margin:6px 0}
+.dcard.solved{opacity:.7;border-left:4px solid #30d158}.dcard.revisit{border-left:4px solid #ffd60a}.dact{margin:8px 0 0;align-items:center}
+.noisebar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:720px;margin:10px auto}.noisebar input[type=range]{width:120px;accent-color:var(--acc)}
+.qclock{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--card2);font-weight:700;font-variant-numeric:tabular-nums}.qclock.hot{background:rgba(255,69,58,.25);color:#ff6961}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
 .qnav{justify-content:space-between;margin-top:14px}.qnav #next{margin-left:auto}
@@ -1672,7 +1761,7 @@ const mdi=t=>window.marked?marked.parseInline(t||''):esc(t);
 let S=null;
 const STATE={view:'today',editing:false,fp:null,lastSync:0,blocks:[],fired:{},loops:[]};
 /* 📌 remember where I was (his ask, Dec 15): last page, quiz course + status filter, flashcard deck/mode/position, mind map, note */
-const UI_KEYS=['view','qc','qf','cards','mind','note'];
+const UI_KEYS=['view','qc','qf','cards','mind','note','mtab','dc','df','qtimer','noise'];
 try{const u=JSON.parse(localStorage.getItem('dr_ui')||'{}');UI_KEYS.forEach(k=>{if(u[k]!=null)STATE[k]=u[k];});}catch(e){}
 function uiSave(){try{const u={};UI_KEYS.forEach(k=>{if(STATE[k]!=null)u[k]=STATE[k];});localStorage.setItem('dr_ui',JSON.stringify(u));}catch(e){}}
 /* 🏷️ hover info for course codes anywhere in the app (chips, decks, labels, mind maps) */
@@ -1712,7 +1801,7 @@ const ICONS={
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'};
 function ic(name,color,size){size=size||22;const g=Math.round(size*.64);
   return `<span class="sq" style="background:${color};width:${size}px;height:${size}px;border-radius:${Math.round(size*.26)}px"><svg viewBox="0 0 24 24" width="${g}" height="${g}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]||''}</svg></span>`;}
-const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes','#ff453a',1],['notes','notes','Notes','#ff9500',1],['mindmap','mind','Mind map','#ff2d55',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
+const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes & doubts','#ff453a',1],['notes','notes','Notes','#ff9500',1],['mindmap','mind','Mind map','#ff2d55',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
 
 async function api(p,body){
   const r=await fetch(p,body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -2087,7 +2176,38 @@ async function vDoc(m,rel,title){const t=await api('/api/file?path='+encodeURICo
 
 /* ---------- Mistakes as cards ---------- */
 STATE.mf=STATE.mf||'open';
-async function vMistakes(m){const rel='labs/MISTAKES.md',t=await api('/api/file?path='+encodeURIComponent(rel));
+const mdTabs=()=>`<div class="seg mdtabs">${[['mistakes','❌ Mistakes'],['doubts','❓ Doubts']].map(([k,l])=>`<button data-mt="${k}" class="${(STATE.mtab||'mistakes')===k?'on':''}">${l}</button>`).join('')}</div>`;
+function hookTabs(m){m.querySelectorAll('[data-mt]').forEach(b=>b.onclick=()=>{STATE.mtab=b.dataset.mt;uiSave();vMistakes(m);});}
+/* ❓ doubts to revisit: answer hidden until you try to recall it; "✅ Got it" / "🔁 Still unsure"; add new ones (Claude answers ⏳ rows) */
+async function vDoubts(m){
+  const all=await api('/api/doubts');STATE.df=STATE.df||'revisit';
+  const courses=[...new Set(all.map(d=>d.course))];if(!STATE.dc||(STATE.dc!=='all'&&!courses.includes(STATE.dc)))STATE.dc=courses.find(c=>/700/.test(c))||'all';
+  const inC=all.filter(d=>STATE.dc==='all'||d.course===STATE.dc),n=k=>inC.filter(d=>k==='waiting'?!d.answered:d.status===k).length;
+  const show=inC.filter(d=>STATE.df==='all'||(STATE.df==='waiting'?!d.answered:d.status===STATE.df)).reverse();
+  const notes=[...new Set(all.map(d=>d.note))];
+  m.innerHTML=`<div class="view"><h1 class="page">Mistakes &amp; doubts</h1><div class="sub">❓ Every doubt you asked, until you can explain it yourself. Try to answer before you peek. Newest first.</div>${mdTabs()}
+   <div class="row qcourses">${['all',...courses].map(c=>`<button class="chip ${STATE.dc===c?'on':''}" data-dc="${esc(c)}">${c==='all'?'📚 All':'🎓 '+esc(c)}</button>`).join('')}</div>
+   <div class="grid"><div class="glass card stat"><div class="bigemo">🟡</div><div><div class="lbl">To revisit</div><div class="strong xl">${n('revisit')}</div></div></div>
+    <div class="glass card stat"><div class="bigemo">✅</div><div><div class="lbl">Solved (I can explain it)</div><div class="strong xl">${n('solved')}</div></div></div>
+    <div class="glass card stat"><div class="bigemo">⏳</div><div><div class="lbl">Waiting for Claude's answer</div><div class="strong xl">${n('waiting')}</div></div></div></div>
+   <div class="doctools"><div class="seg" style="width:420px">${[['revisit','🟡 To revisit'],['solved','✅ Solved'],['waiting','⏳ Waiting'],['all','📋 All']].map(([k,l])=>`<button data-df="${k}" class="${STATE.df===k?'on':''}">${l}</button>`).join('')}</div>
+    <input class="docsearch" id="dsq" placeholder="🔍 Search doubts…"></div>
+   <div class="glass card dadd"><b>➕ New doubt</b><select id="dnote">${(notes.length?notes:['notes/az-700.md']).map(x=>`<option ${/700/.test(x)?'selected':''}>${esc(x)}</option>`).join('')}</select><input id="dq" placeholder="What are you unsure about? Claude answers it in the next session (short answer + example)"><button id="dgo">Add</button></div>
+   <div id="dlist">${show.map(d=>`<div class="glass card dcard ${d.status}" data-k="${d.key}"><div class="dq">❓ ${mdi(d.q)}</div>
+     ${d.answered?`<details><summary>👁 Show the answer (try first!)</summary><div class="da">💡 ${mdi(d.a)}</div>${d.ex?`<div class="dex">🧪 ${mdi(d.ex)}</div>`:''}</details>`:'<div class="lbl">⏳ Waiting for Claude’s answer</div>'}
+     <div class="row dact"><span class="tag2">${esc(d.course)}</span>${d.reviews?`<span class="lbl">reviewed ${d.reviews}× · ${esc(d.at||'')}</span>`:''}<span style="flex:1"></span>
+     ${d.answered?`<button class="ghost" data-ds="revisit">🔁 Still unsure</button><button data-ds="solved">✅ Got it</button>`:''}</div></div>`).join('')||'<div class="lbl">Nothing here. 🎉</div>'}</div></div>`;
+  hookTabs(m);
+  m.querySelectorAll('[data-dc]').forEach(b=>b.onclick=()=>{STATE.dc=b.dataset.dc;uiSave();vDoubts(m);});
+  m.querySelectorAll('[data-df]').forEach(b=>b.onclick=()=>{STATE.df=b.dataset.df;uiSave();vDoubts(m);});
+  m.querySelectorAll('[data-ds]').forEach(b=>b.onclick=async()=>{const k=b.closest('.dcard').dataset.k;try{await api('/api/doubts',{key:k,status:b.dataset.ds});
+    toast(b.dataset.ds==='solved'?'✅ Marked solved — nice':'🔁 Kept on your revisit list');vDoubts(m);}catch(e){toast(e.message,'err');}});
+  const q=$('#dsq');q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
+  q.oninput=()=>{const v=q.value.toLowerCase();m.querySelectorAll('.dcard').forEach(e=>e.style.display=!v||e.textContent.toLowerCase().includes(v)?'':'none');};
+  const dq=$('#dq');dq.onfocus=()=>{STATE.editing=true;};dq.onblur=()=>{STATE.editing=false;};dq.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter')$('#dgo').click();};
+  $('#dgo').onclick=async()=>{try{await api('/api/doubts',{note:$('#dnote').value,q:dq.value});toast('❓ Added — Claude answers it next session');STATE.df='waiting';vDoubts(m);}catch(e){toast(e.message,'err');}};
+}
+async function vMistakes(m){if(STATE.mtab==='doubts')return vDoubts(m);const rel='labs/MISTAKES.md',t=await api('/api/file?path='+encodeURIComponent(rel));
   const toks=window.marked?marked.lexer(t):[];let sec='',cards=[];
   toks.forEach(k=>{if(k.type==='heading'&&k.depth<=3)sec=k.text;
     if(k.type==='table'){const tx=x=>typeof x==='string'?x:(x&&x.text)||'';const H=k.header.map(h=>tx(h).toLowerCase());
@@ -2096,7 +2216,7 @@ async function vMistakes(m){const rel='labs/MISTAKES.md',t=await api('/api/file?
   const nOpen=cards.filter(c=>!c.closed).length,nClosed=cards.length-nOpen;
   const show=cards.filter(c=>STATE.mf==='all'||(STATE.mf==='open'?!c.closed:c.closed)).reverse();
   const short=s=>s.replace(/^.*?—\s*/,'');
-  m.innerHTML=`<div class="view"><h1 class="page">Mistakes</h1><div class="sub">🧠 Every gap you hit, until a later lab or quiz proves it fixed. Newest first.</div>
+  m.innerHTML=`<div class="view"><h1 class="page">Mistakes &amp; doubts</h1><div class="sub">🧠 Every gap you hit, until a later lab or quiz proves it fixed. Newest first.</div>${mdTabs()}
    <div class="grid"><div class="glass card stat"><div class="bigemo">🔴</div><div><div class="lbl">Open</div><div class="strong xl">${nOpen}</div></div></div>
     <div class="glass card stat"><div class="bigemo">✅</div><div><div class="lbl">Closed (proven fixed)</div><div class="strong xl">${nClosed}</div></div></div>
     <div class="glass card stat"><div class="bigemo">📈</div><div><div class="lbl">Fix rate</div><div class="strong xl">${cards.length?Math.round(100*nClosed/cards.length):0}%</div></div></div></div>
@@ -2107,7 +2227,7 @@ async function vMistakes(m){const rel='labs/MISTAKES.md',t=await api('/api/file?
      <div class="mgap">❗ ${mdi(c.gap)}</div>
      <details><summary>🔧 Fix &amp; re-test</summary>${c.rest.map(([h,v])=>`<div class="mfield"><b>${/fix/i.test(h)?'🔧':/test/i.test(h)?'🧪':'📌'} ${esc(h)}</b><div>${mdi(v)}</div></div>`).join('')}${c.status?`<div class="mfield"><b>🏁 Status</b><div>${mdi(c.status)}</div></div>`:''}</details></div>`).join('')||'<div class="glass card lbl">🎉 Nothing here.</div>'}</div>
    <div id="mdoc"></div></div>`;
-  m.querySelectorAll('[data-mf]').forEach(b=>b.onclick=()=>{STATE.mf=b.dataset.mf;vMistakes(m);});
+  hookTabs(m);m.querySelectorAll('[data-mf]').forEach(b=>b.onclick=()=>{STATE.mf=b.dataset.mf;vMistakes(m);});
   const q=$('#msq');q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
   q.oninput=()=>{const v=q.value.toLowerCase();m.querySelectorAll('.mcard').forEach(e=>e.style.display=!v||e.textContent.toLowerCase().includes(v)?'':'none');};
   $('#mfull').onclick=()=>{const d=$('#mdoc');if(d.innerHTML){d.innerHTML='';return;}richDoc(d,t,rel,'Mistakes');d.scrollIntoView({behavior:'smooth'});};
@@ -2150,6 +2270,7 @@ let _saveT=null,_phaseBusy=false;
 function beep(){if(!S||!S.timer.sound)return;try{const a=new (window.AudioContext||window.webkitAudioContext)();[0,.28,.56].forEach(t=>{const o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=880;o.connect(g);g.connect(a.destination);const s=a.currentTime+t;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.25,s+.02);g.gain.exponentialRampToValueAtTime(.0001,s+.22);o.start(s);o.stop(s+.24);});}catch(e){}}
 /* ⏰ countdown alerts (his ask, Dec 7): focus → 10, 5 and 1 min left; break → 1 min left. Each = ~2 s chime + popup + Windows notification + bubble wiggle */
 function timeAlerts(){
+  const l5=T.mode==='timer'&&T.phase==='work'&&T.running&&remaining()<=300;if(l5!==STATE.l5){STATE.l5=l5;if(STATE.view==='focus'&&!STATE.editing)refreshFocusViews();}
   if(T.mode!=='timer'||!T.running||T.waiting||!timerActive())return;
   const ap=S.app||{},rem=remaining(),marks=T.phase==='work'?(ap.alerts_focus||[10,5,1]):(ap.alert_break===false?[]:[1]);T.warned=T.warned||[];
   for(const mk of marks){
@@ -2159,6 +2280,35 @@ function timeAlerts(){
         {title:`⏳ ${mk} minute${mk>1?'s':''} left`,icon:'⏳',phase:true,sticky:false,action:{label:'➕ +5 min',fn:()=>extendTimer(5)}});
       else notify(`Break ends in 1 minute — get back to your desk.`,{title:'☕ 1 minute of break left',icon:'☕',phase:true,sticky:false});
       refreshFocusViews();updFloat(true);break;}}}
+/* 🎧 focus sounds (his ask, Dec 16): white / pink / brown noise, rain, ocean, fan, stream — generated live with Web Audio */
+const NOISES=[['off','🔇 Off'],['white','⚪ White'],['pink','🌸 Pink'],['brown','🟤 Brown'],['rain','🌧️ Rain'],['ocean','🌊 Ocean'],['fan','🌀 Fan'],['stream','💧 Stream']];
+const SND={ctx:null,nodes:[],kind:'off'};
+function noiseBuffer(ctx,type){const n=ctx.sampleRate*4,b=ctx.createBuffer(2,n,ctx.sampleRate);
+  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0,last=0;
+    for(let i=0;i<n;i++){const w=Math.random()*2-1;
+      if(type==='white')d[i]=w*0.35;
+      else if(type==='pink'){b0=.99886*b0+w*.0555179;b1=.99332*b1+w*.0750759;b2=.969*b2+w*.153852;b3=.8665*b3+w*.3104856;b4=.55*b4+w*.5329522;b5=-.7616*b5-w*.016898;d[i]=(b0+b1+b2+b3+b4+b5+b6+w*.5362)*.09;b6=w*.115926;}
+      else{last=(last+.02*w)/1.02;d[i]=last*3.2;}}}return b;}
+function stopNoise(){SND.nodes.forEach(n=>{try{n.stop&&n.stop();}catch(e){}try{n.disconnect();}catch(e){}});SND.nodes=[];SND.kind='off';}
+function playNoise(kind,vol){
+  if(kind==='off'){stopNoise();return;}if(SND.kind===kind){if(SND.gain)SND.gain.gain.value=vol;return;}stopNoise();
+  try{SND.ctx=SND.ctx||new (window.AudioContext||window.webkitAudioContext)();SND.ctx.resume&&SND.ctx.resume();}catch(e){return;}
+  const c=SND.ctx,g=c.createGain();g.gain.value=vol;g.connect(c.destination);SND.gain=g;
+  const src=(type)=>{const s=c.createBufferSource();s.buffer=noiseBuffer(c,type);s.loop=true;s.start();SND.nodes.push(s);return s;};
+  const filt=(t,f,q)=>{const x=c.createBiquadFilter();x.type=t;x.frequency.value=f;if(q)x.Q.value=q;SND.nodes.push(x);return x;};
+  const lfo=(rate,depth,target,base)=>{const o=c.createOscillator(),og=c.createGain();o.frequency.value=rate;og.gain.value=depth;o.connect(og);og.connect(target);target.value=base;o.start();SND.nodes.push(o,og);};
+  if(kind==='white'||kind==='pink'||kind==='brown'){src(kind).connect(g);}
+  else if(kind==='rain'){const s=src('white'),hp=filt('highpass',900),lp=filt('lowpass',7000);s.connect(hp);hp.connect(lp);lp.connect(g);
+    const s2=src('pink'),bp=filt('bandpass',2500,0.7),g2=c.createGain();g2.gain.value=.5;s2.connect(bp);bp.connect(g2);g2.connect(g);SND.nodes.push(g2);}
+  else if(kind==='ocean'){const s=src('brown'),lp=filt('lowpass',700),sw=c.createGain();s.connect(lp);lp.connect(sw);sw.connect(g);SND.nodes.push(sw);lfo(0.09,0.45,sw.gain,0.55);}
+  else if(kind==='fan'){const s=src('brown'),lp=filt('lowpass',350),g2=c.createGain();g2.gain.value=1.3;s.connect(lp);lp.connect(g2);g2.connect(g);SND.nodes.push(g2);
+    const h=c.createOscillator(),hg=c.createGain();h.type='sine';h.frequency.value=110;hg.gain.value=.015;h.connect(hg);hg.connect(g);h.start();SND.nodes.push(h,hg);}
+  else if(kind==='stream'){const s=src('pink'),bp=filt('bandpass',1300,0.9),sw=c.createGain();s.connect(bp);bp.connect(sw);sw.connect(g);SND.nodes.push(sw);lfo(0.7,0.25,sw.gain,0.8);}
+  SND.kind=kind;}
+/* plays while a focus session runs (or always, if chosen); pauses on breaks / pause */
+function noiseTick(){const n=STATE.noise||{kind:'off',vol:.35,always:false};
+  const on=n.kind!=='off'&&(n.always||(T.mode==='timer'?T.phase==='work'&&T.running&&!T.waiting:T.running));
+  if(on)playNoise(n.kind,n.vol);else if(SND.kind!=='off')stopNoise();}
 /* ⏳ alarm: ~2 seconds of rising double chimes (respects the timer sound setting) */
 function alarm5(){if(!S||!S.timer.sound||(S.app&&S.app.alert_sound===false))return;try{const a=new (window.AudioContext||window.webkitAudioContext)();
   for(let i=0;i<6;i++){const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=i%2?1046:784;o.connect(g);g.connect(a.destination);
@@ -2232,17 +2382,20 @@ function timerTick(){
   const rg=$('#bigring');
   if(rg){let p=0;if(timerActive())p=1-remaining()/phaseLen();else if(swActive())p=(swElapsed()%3600)/3600;rg.setAttribute('stroke-dashoffset',String(+rg.dataset.c*(1-p)));}
   if(STATE.leader)timeAlerts();
+  if(STATE.leader!==false)noiseTick();else if(SND.kind!=='off')stopNoise();
   updFloat();updPip();if(STATE.leader)pushTimerState();
 }
 /* ---------- 🫧 desktop bubble link (Dec 5): push state each second, run its commands ---------- */
 function timerAction(a){const sw=T.mode==='stopwatch';
-  if(['start','go','pause','resume','skip','ext5','ext10'].includes(a)&&!actOK(a))return;
+  if(['start','go','pause','resume','skip','ext1','ext2','ext5','ext10'].includes(a)&&!actOK(a))return;
   if(a==='start'){if(timerActive()||swActive())return;T.mode='timer';T.session=1;beginWork();}
   else if(a==='go'){if(T.waiting)startWaiting();else return;}
   else if(a==='pause'){if(!T.running)return;if(sw)T.swAcc=swElapsed();else T.left=remaining();T.running=false;tsave();}
   else if(a==='resume'){if(T.running||T.waiting||!(timerActive()||swActive()))return;if(sw)T.swStart=Date.now();else T.endAt=Date.now()+T.left*1000;T.running=true;tsave();}
   else if(a==='ext5')return extendTimer(5);
   else if(a==='ext10')return extendTimer(10);
+  else if(a==='ext1')return extendTimer(1);
+  else if(a==='ext2')return extendTimer(2);
   else if(a==='distract')return distracted();
   else if(a==='bubbleoff'){try{localStorage.setItem('dr_bubble','0');}catch(e){}STATE.bubbleOn=false;toast('🫧 Desktop bubble turned off');updFloat(true);const b=$('#tPop');if(b)b.innerHTML=bubbleLabel();return;}
   else if(a==='focuspage'){try{window.focus();}catch(e){}if(STATE.view!=='focus')go('focus');return;}
@@ -2390,7 +2543,7 @@ async function vFocus(m){
   const step=(k,label,unit)=>`<div class="stepper"><span>${label}</span><div class="stepctl"><button class="ghost" data-step="${k}" data-d="-1">−</button><input class="stepin" type="number" data-in="${k}" value="${c[k]}"><button class="ghost" data-step="${k}" data-d="1">＋</button></div><span class="lbl">${unit}</span></div>`;
   let ctrls='';
   if(!sw){if(!act)ctrls='<button id="tStart">▶ Start</button>';
-    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase==='work'&&!T.waiting?`<button class="ghost ${remaining()<=300?'hotext':''}" id="tExt5">➕ 5 min</button><button class="ghost ${remaining()<=300?'hotext':''}" id="tExt10">➕ 10 min</button>`:'')+(T.phase==='work'&&!T.waiting?'<button class="ghost" id="tDone" title="Work done? End this session now and move on">⏭ Finish early</button>':'')+(T.phase==='rev'&&!T.waiting?'<button class="ghost" id="tDone">⏭ Skip revision</button>':'')+(T.phase==='break'||T.phase==='long'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
+    else ctrls=(T.running?'<button id="tPause">⏸ Pause</button>':T.waiting?`<button id="tGo">${waitLabel()}</button>`:'<button id="tResume">▶ Resume</button>')+(T.phase==='work'&&!T.waiting&&remaining()<=300?`<button class="ghost hotext" id="tExt1">➕ 1 min</button><button class="ghost hotext" id="tExt2">➕ 2 min</button>`:'')+(T.phase==='work'&&!T.waiting?`<button class="ghost ${remaining()<=300?'hotext':''}" id="tExt5">➕ 5 min</button><button class="ghost ${remaining()<=300?'hotext':''}" id="tExt10">➕ 10 min</button>`:'')+(T.phase==='work'&&!T.waiting?'<button class="ghost" id="tDone" title="Work done? End this session now and move on">⏭ Finish early</button>':'')+(T.phase==='rev'&&!T.waiting?'<button class="ghost" id="tDone">⏭ Skip revision</button>':'')+(T.phase==='break'||T.phase==='long'?'<button class="ghost" id="tSkip">⏭ Skip break</button>':'')+'<button class="ghost" id="tCancel">✕ Cancel</button>';}
   else{if(!swActive())ctrls='<button id="sStart">▶ Start</button>';
     else ctrls=(T.running?'<button id="sPause">⏸ Pause</button>':'<button id="sResume">▶ Resume</button>')+'<button class="ok" id="sStop">■ Stop &amp; save</button>'+(!T.running?'<button class="ghost" id="sDiscard">✕ Discard</button>':'');}
   const showHit=(T.phase==='work'&&!sw)||(sw&&T.running);
@@ -2405,6 +2558,8 @@ async function vFocus(m){
     <div class="bigcenter"><div class="bigtime" data-tt>${displayTime()}</div><div class="lbl">${phaseTxt}</div>
      ${showHit?`<button class="ghost hitme" id="hit">Hit me when you are distracted · <b id="dcount">${T.distractions}</b></button>`:''}</div></div>
    <div class="row center">${ctrls}<button class="ghost ${STATE.bubbleOn?'bubon':''}" id="tPop" title="Borderless always-on-top timer that floats over every app — click to turn on/off">${bubbleLabel()}</button></div>
+   <div class="glass card noisebar"><span class="tipbadge">🎧 Focus sound</span><div class="row" style="margin:0;gap:6px;flex-wrap:wrap">${NOISES.map(([k,l])=>`<button class="chip ${((STATE.noise||{}).kind||'off')===k?'on':''}" data-noise="${k}" title="${k==='off'?'No sound':'Plays while a focus session runs, pauses on breaks'}">${l}</button>`).join('')}</div>
+    <input type="range" id="nvol" min="0" max="1" step="0.05" value="${(STATE.noise||{}).vol??.35}" title="Volume"><label class="swrow" style="margin:0" title="Keep playing during breaks and when no session runs"><input type="checkbox" id="nalw" ${(STATE.noise||{}).always?'checked':''}><span class="lbl">always</span></label></div>
    ${(STATE.tips||[]).length?`<div class="glass card tipbar"><span class="tipbadge">${T.phase==='break'||T.phase==='long'?'🧱 Habit':'🎯 Study rule'}</span><span id="tipline">${mdi(T.phase==='break'||T.phase==='long'?tipFrom(/habit/i):tipFrom(/study/i))}</span><button class="ghost" id="tipNext" title="Another tip">🔀</button></div>`:''}
    ${!sw&&!act?`<div class="lbl center">Timer will finish at <b>${finish}</b> · ${fmtMin(totalPlan)} total</div>
     <div class="glass card" style="max-width:640px;margin:16px auto">${step('work','Work','minutes')}${step('sessions','Sessions','sessions')}${step('break','Break','minutes')}${step('long_every','Long break','every N sessions')}${step('long_break','Long break duration','minutes')}${step('revision','📝 Revision after each session','minutes · 0 = off')}</div>`:''}
@@ -2427,13 +2582,19 @@ async function vFocus(m){
       if(n){if(!c.labels.includes(n))c.labels.push(n);T.label=n;tsave();try{S.timer=await api('/api/timer',c);}catch(e){toast(e.message,'err');}}vFocus(m);}
     else{T.label=lab.value;tsave();}};
   note.onfocus=()=>{STATE.editing=true;};note.onblur=()=>{STATE.editing=false;};note.oninput=()=>{T.note=note.value;tsave();};
-  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=/^(tStart|tPause|tResume|tGo|tSkip|tDone|tExt5|tExt10)$/.test(id)?(ev=>{if(actOK(id==='tSkip'||id==='tDone'?'skip':id))fn(ev);}):fn;};
+  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=/^(tStart|tPause|tResume|tGo|tSkip|tDone|tExt1|tExt2|tExt5|tExt10)$/.test(id)?(ev=>{if(actOK(id==='tSkip'||id==='tDone'?'skip':id))fn(ev);}):fn;};
   const pickLabel=()=>lab.value==='__new'?'':lab.value;
   on('tStart',()=>{T.label=pickLabel();T.note=note.value;T.session=1;beginWork();vFocus(m);});
   on('tPause',()=>{T.left=remaining();T.running=false;tsave();vFocus(m);});
   on('tResume',()=>{T.endAt=Date.now()+T.left*1000;T.running=true;tsave();vFocus(m);});
   on('tGo',()=>{startWaiting();vFocus(m);});
-  on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>toggleBubble());
+  const nz=()=>STATE.noise=STATE.noise||{kind:'off',vol:.35,always:false};
+  m.querySelectorAll('[data-noise]').forEach(b=>b.onclick=()=>{nz().kind=b.dataset.noise;uiSave();
+    if(b.dataset.noise!=='off'&&!(T.running&&T.phase==='work')&&!STATE.noise.always){playNoise(b.dataset.noise,STATE.noise.vol);setTimeout(noiseTick,2500);toast('🎧 Preview — it plays while you focus');}
+    else noiseTick();m.querySelectorAll('[data-noise]').forEach(x=>x.classList.toggle('on',x===b));});
+  const nv=$('#nvol');if(nv)nv.oninput=()=>{nz().vol=+nv.value;if(SND.gain)SND.gain.gain.value=+nv.value;uiSave();};
+  const na=$('#nalw');if(na)na.onchange=()=>{nz().always=na.checked;uiSave();noiseTick();};
+  on('tExt1',()=>extendTimer(1));on('tExt2',()=>extendTimer(2));on('tExt5',()=>extendTimer(5));on('tExt10',()=>extendTimer(10));on('tPop',()=>toggleBubble());
   on('tipNext',()=>{const brk=T.phase==='break'||T.phase==='long';$('#tipline').innerHTML=mdi(brk?tipFrom(/habit/i):tipFrom(/study|money|habit/i));});
   on('tSkip',()=>{T.session++;beginWork();vFocus(m);});
   on('tDone',async()=>{await finishEarly();vFocus(m);});
@@ -2678,35 +2839,49 @@ async function vQuiz(m){
   else if(STATE.qf!=='all')show=show.filter(x=>st(x.q)===STATE.qf);
   const badge=q=>{const s=st(q);return s==='new'?'<span class="qbadge qb-new">🆕 Not attempted</span>':`<span class="qbadge qb-${s}">${s==='low'?'🔴':s==='mid'?'🟡':'✅'} Last ${q.last}%</span>`;};
   m.innerHTML=`<div class="view"><h1 class="page">Quiz</h1><div class="sub">Scores go to the Sunday review. Every missed question becomes a flashcard automatically.</div>
+   <div class="row" style="margin:0 0 8px"><label class="swrow" title="Each quiz gets a time limit from its questions' difficulty (easy ~45 s · medium ~75 s · hard ~2 min per question). The clock can't be paused; when it runs out, unanswered questions count as missed."><input type="checkbox" id="qtim" ${STATE.qtimer?'checked':''}><span>⏱ Timed mode (exam practice)</span></label></div>
    <div class="row qcourses">${['all',...courses].map(c=>`<button class="chip ${STATE.qc===c?'on':''}" data-qc="${esc(c)}">${c==='all'?'📚 All courses':'🎓 '+esc(c)} <span class="lbl">${c==='all'?list.length:list.filter(q=>course(q)===c).length}</span></button>`).join('')}</div>
    <div class="doctools"><div class="seg">${[['focus','🎯 Focus first'],['new',`🆕 New (${cnt('new')})`],['low',`🔴 Below 70% (${cnt('low')})`],['mid',`🟡 70–84% (${cnt('mid')})`],['good',`✅ 85%+ (${cnt('good')})`],['all','📋 All']].map(([k,l])=>`<button data-qf="${k}" class="${STATE.qf===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div class="grid">${show.map(({q,k})=>`<div class="glass card clickable qcard qs-${st(q)}" data-k="${k}">
      <div class="row between" style="margin:0 0 10px">${ic('quiz','#bf5af2',40)}${badge(q)}</div>
      <h3>${esc(q.title)}</h3>
-     <div class="lbl">${q.count} questions${q.attempts?` · 🔁 ${q.attempts} attempt${q.attempts>1?'s':''} · 🏆 best ${q.best}% · 📅 ${esc(q.last_when.slice(0,10))}`:''}</div>
+     <div class="lbl">${q.count} questions${STATE.qtimer&&q.limit?` · ⏱ ${Math.round(q.limit/60)} min`:''}${q.attempts?` · 🔁 ${q.attempts} attempt${q.attempts>1?'s':''} · 🏆 best ${q.best}% · 📅 ${esc(q.last_when.slice(0,10))}`:''}</div>
      <div class="qgo">${q.attempts?'🔁 Retry':'▶️ Start'}</div></div>`).join('')||'<div class="lbl">Nothing in this filter. 🎉</div>'}</div></div>`;
   m.querySelectorAll('[data-qf]').forEach(b=>b.onclick=()=>{STATE.qf=b.dataset.qf;uiSave();vQuiz(m);});
   m.querySelectorAll('[data-qc]').forEach(b=>b.onclick=()=>{STATE.qc=b.dataset.qc;uiSave();vQuiz(m);});
+  $('#qtim').onchange=e=>{STATE.qtimer=e.target.checked;uiSave();toast(STATE.qtimer?'⏱ Timed mode on — the clock can’t be paused':'⏱ Timed mode off');vQuiz(m);};
   m.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>runQuiz(m,list[+el.dataset.k].rel));
 }
+/* ⏱ seconds per question from its difficulty: an explicit (easy)/(medium)/(hard) tag wins, else length, options and multi-answer */
+function qSeconds(q){const t=(q.q||'')+' '+(q.opts||[]).map(o=>o.t).join(' ');const tag=(q.q||'').match(/\((easy|medium|hard)\)/i);
+  if(tag)return {easy:45,medium:75,hard:120}[tag[1].toLowerCase()];
+  const words=t.split(/\s+/).length,multi=(q.opts||[]).filter(o=>o.ok).length>1;
+  return Math.max(40,Math.min(150,Math.round(30+words*0.9+(multi?25:0)+((q.opts||[]).length>4?10:0))));}
+const qLevel=sec=>sec<60?'🟢 Easy':sec<90?'🟡 Medium':'🔴 Hard';
 async function runQuiz(m,rel){
   /* one question at a time with instant feedback; ← Previous to look back, 🤷 Don't know = counted as missed (it is a gap), answer shown */
   const qz=await api('/api/quiz?path='+encodeURIComponent(rel));let i=0;const ans=[];STATE.editing=true;
+  const timed=!!STATE.qtimer,limit=qz.questions.reduce((a,q)=>a+qSeconds(q),0),t0=Date.now();let tH=null,timeout=false;
+  const left=()=>Math.max(0,Math.round(limit-(Date.now()-t0)/1000)),fmtS=x=>`${Math.floor(x/60)}:${String(x%60).padStart(2,'0')}`;
+  if(timed){clearInterval(STATE.qTimerH);STATE.qTimerH=tH=setInterval(()=>{const el=$('#qclock');if(!document.body.contains(el)&&STATE.view!=='quiz'){/* left the page: the clock keeps running */}
+      const L=left();if(el){el.textContent='⏱ '+fmtS(L);el.classList.toggle('hot',L<=60);}
+      if(L<=0){clearInterval(tH);timeout=true;qz.questions.forEach((_,j)=>{if(ans[j]===undefined)ans[j]='skip';});i=qz.questions.length;if(STATE.view==='quiz')draw();toast('⏱ Time is up — unanswered questions count as missed','err');}},500);}
   const finish=()=>{const n=qz.questions.length;let score=0;const missed=[];
     qz.questions.forEach((q,j)=>{const a=ans[j];if(a!==undefined&&a!=='skip'&&q.opts[a].ok)score++;
       else missed.push({q:q.q,a:q.opts.filter(o=>o.ok).map(o=>o.t).join(' / ')+(q.exp?'\n\n'+q.exp:''),opts:q.opts,exp:q.exp});});
-    STATE.editing=false;const pct=n?score/n:0,skipped=ans.filter(a=>a==='skip').length;
+    STATE.editing=false;if(tH)clearInterval(tH);const used=Math.min(limit,Math.round((Date.now()-t0)/1000));const pct=n?score/n:0,skipped=ans.filter(a=>a==='skip').length;
     m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="glass card center" style="padding:30px"><div class="ringwrap">${ring(pct,pct>=.8?'var(--ok)':pct>=.6?'var(--warn)':'var(--bad)',140)}<div class="ringval big">${score}/${n}</div></div>
      <h2>${pct>=.8?'Exam-ready on this set 🔥':pct>=.6?'Close — review the misses':'Good data — the misses are now flashcards'}</h2>${skipped?`<div class="lbl">🤷 ${skipped} marked "don't know" — counted as missed, so they come back</div>`:''}</div>
      ${missed.length?'<div class="glass card"><h3>Missed → added to flashcards</h3>'+missed.map(x=>'<div class="logline"><span class="ltxt">'+mdi(x.q)+'</span></div>').join('')+'</div>':''}
      <div class="row"><button id="again" class="ghost">↺ Retry</button><button id="back">Back to quizzes</button></div></div>`;
-    api('/api/quiz-result',{quiz:rel,score,total:n,missed});if(pct>=.8)confetti();
+    api('/api/quiz-result',{quiz:rel,score,total:n,missed,timed,used,limit,timeout});if(pct>=.8)confetti();
+    if(timed)$('.view .card.center').insertAdjacentHTML('beforeend',`<div class="lbl">⏱ ${timeout?'Time ran out':'Finished in '+fmtS(used)} · limit ${fmtS(limit)}</div>`);
     $('#back').onclick=()=>go('quiz');$('#again').onclick=()=>runQuiz(m,rel);};
   const draw=()=>{
     const n=qz.questions.length;if(i>=n)return finish();
     STATE.reportCtx={module:'Quiz',ref:`${rel.split('/').pop()} · Q${i+1}`,text:(qz.questions[i]||{}).q||''};
     const q=qz.questions[i],a=ans[i],done=a!==undefined,score=ans.filter((x,j)=>x!==undefined&&x!=='skip'&&qz.questions[j].opts[x].ok).length,left=n-ans.filter(x=>x!==undefined).length;
-    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score} · ${left} left</div><div class="bar"><i style="width:${100*(n-left)/n}%"></i></div>
+    m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score} · ${left} left · ${qLevel(qSeconds(q))}${timed?` <span class="qclock" id="qclock" title="Timed quiz: can't be paused">⏱ ${fmtS(Math.max(0,Math.round(limit-(Date.now()-t0)/1000)))}</span>`:''}</div><div class="bar"><i style="width:${100*(n-left)/n}%"></i></div>
      <div class="qdots">${qz.questions.map((_,j)=>{const x=ans[j];const c=x===undefined?'':x==='skip'?'skip':qz.questions[j].opts[x].ok?'ok':'bad';return `<button class="qdot ${c} ${j===i?'cur':''}" data-j="${j}" title="Question ${j+1}">${j+1}</button>`;}).join('')}</div>
      <div class="glass card"><div style="font-size:16.5px;line-height:1.6">${md(q.q)}</div><div class="opts">${q.opts.map((o,k)=>`<button class="opt" data-k="${k}"><b>${'ABCDEFG'[k]}.</b> ${mdi(o.t)}</button>`).join('')}</div><div id="exp"></div>
      <div class="row qnav"><button class="ghost" id="prev" ${i===0?'disabled':''}>← Previous</button>${done?'':'<button class="ghost" id="skip" title="Counts as missed and shows the answer">🤷 Don\'t know</button>'}<button id="next" ${done?'':'class="ghost"'}>${i+1<n?(done?'Next →':'Skip for now →'):(left>(done?0:1)?'Finish anyway':'See score')}</button></div></div></div>`;

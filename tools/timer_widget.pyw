@@ -77,6 +77,8 @@ BTN = {
     "skip": (("#3a2d66", "#2c2250", "#6b55c8", "#d4c6ff"), ("#4a3a80", "#382b66", "#9a84f0", "#ffffff")),
     "bpause": (("#1f4d3a", "#173b2d", "#2f8f62", "#b8f5d4"), ("#28634a", "#1e4c39", "#3fbf82", "#ffffff")),
     "bskip": (("#2fbf71", "#1f9a58", "#6fe0a3", "#ffffff"), ("#45d184", "#28ad66", "#a3f0c6", "#ffffff")),
+    "ext1": (("#3d3020", "#2e2418", "#8a6a2c", "#ffc46b"), ("#4d3c24", "#3a2d1c", "#c99535", "#ffd89a")),
+    "ext2": (("#3d3020", "#2e2418", "#8a6a2c", "#ffc46b"), ("#4d3c24", "#3a2d1c", "#c99535", "#ffd89a")),
     "ext5": (("#3d3020", "#2e2418", "#8a6a2c", "#ffc46b"), ("#4d3c24", "#3a2d1c", "#c99535", "#ffd89a")),
     "ext10": (("#40261f", "#311c18", "#93503d", "#ff9e80"), ("#52302a", "#3e231e", "#d06a50", "#ffc1ad")),
     "open": (("#2c2a52", "#2c2a52", "#45427c", "#b9b6ff"), ("#3d3a72", "#3d3a72", "#7d7bff", "#ffffff")),
@@ -658,6 +660,8 @@ class Bubble:
         if s.get("waiting"):
             return [("▶  Start session", "go", True)]
         first = ("⏸  Pause", "pause", False) if s.get("running") else ("▶  Resume", "resume", True)
+        if timer and self.status(self.numbers()[0]) == "last5":  # last 5 minutes: small top-ups
+            return [first, ("+1", "ext1", False), ("+2", "ext2", False), ("+5 min", "ext5", False), ("⏭  Done", "skip", False)]
         return [first] + ([("+5 min", "ext5", False), ("+10 min", "ext10", False), ("⏭  Done", "skip", False)] if timer else [])
 
     def card_motion(self, e):
@@ -761,7 +765,7 @@ class Bubble:
             if self.is_break():
                 items.append(("⏭", "Skip break", "skip"))
             elif s.get("active") and s.get("mode") == "timer":
-                items += [("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10"),
+                items += [("＋", "1 more minute", "ext1"), ("＋", "2 more minutes", "ext2"), ("＋", "5 more minutes", "ext5"), ("＋", "10 more minutes", "ext10"),
                           ("⏭", "Finish early → next step", "skip") if s.get("phase") in ("work", "rev") else ("⏭", "Skip", "skip"),
                           ("💥", "I got distracted", "distract")]
         items += [("↗", "Open the Focus page", "open"), ("▤", "Show details", "details"),

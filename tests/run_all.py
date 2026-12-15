@@ -357,6 +357,20 @@ def api(S):
     rl = json.loads(ADMIN.get("/api/reports")[1])
     check(S, "🚩 /api/reports lists open and fixed, newest first", rl[0]["done"] is True and rl[1]["done"] is False and rl[1]["kind"] == "wrong answer", str(rl)[:200])
     check(S, "🚩 reports need sign-in", anon.post("/api/report", {"comment": "x"})[0] == 401 and anon.get("/api/reports")[0] == 401)
+    # ❓ doubts
+    M.write("notes/az-700.md", "# AZ-700\n\n## My doubts (short answer + example), newest last\n\n| Doubt | Short answer | Example |\n|---|---|---|\n| What is gateway transit? | Spokes use the hub's VPN gateway | Spoke VNet → hub gateway → on-prem |\n\n## Notes\n")
+    dl = json.loads(ADMIN.get("/api/doubts")[1])
+    check(S, "❓ doubts read from the notes' doubts table (course AZ-700, answered, to revisit)", len(dl) == 1 and dl[0]["course"] == "AZ-700" and dl[0]["answered"] and dl[0]["status"] == "revisit", str(dl)[:200])
+    check(S, "❓ mark a doubt solved", ADMIN.post("/api/doubts", {"key": dl[0]["key"], "status": "solved"})[0] == 200 and json.loads(ADMIN.get("/api/doubts")[1])[0]["status"] == "solved")
+    check(S, "❓ add a new doubt → new row waiting for Claude's answer, table stays intact",
+          ADMIN.post("/api/doubts", {"note": "notes/az-700.md", "q": "Why | does BGP need an ASN?"})[0] == 200
+          and "| Why / does BGP need an ASN? | ⏳ waiting" in M.read("notes/az-700.md") and M.read("notes/az-700.md").index("⏳") < M.read("notes/az-700.md").index("## Notes"))
+    dl2 = json.loads(ADMIN.get("/api/doubts")[1])
+    check(S, "❓ the new doubt is listed as waiting (not answered)", len(dl2) == 2 and not dl2[1]["answered"])
+    check(S, "❓ can't add doubts outside notes/", ADMIN.post("/api/doubts", {"note": "notes/../CLAUDE.md", "q": "hack hack"})[0] == 400)
+    # ⏱ timed quiz result line
+    ADMIN.post("/api/quiz-result", {"quiz": "Dream App/quizzes/t-set1.md", "score": 1, "total": 1, "missed": [], "timed": True, "used": 75, "limit": 90})
+    check(S, "⏱ timed quiz result records time used / limit", "⏱ timed 1:15 of 1:30" in M.read(M.A("quizzes/_results.md")))
     # 🖥️ App & bubble settings
     st, body, _ = ADMIN.get("/api/settings")
     s0 = json.loads(body)
