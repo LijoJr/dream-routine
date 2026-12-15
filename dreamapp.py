@@ -233,6 +233,44 @@ def ag_update(b):
     return row
 
 
+# 🚩 reports (his ask, Dec 15): "this question/answer/page is wrong or unclear" → inbox/reports.md, Claude fixes them
+REPORTS_REL = A("inbox/reports.md")
+REPORTS_HEAD = ("# 🚩 Reports — app-written; Claude checks these every session, fixes the item, then ticks it\n"
+                "# - [ ] date time | module | where | kind | comment      → fixed: - [x] … → fixed: what changed\n\n")
+REPORT_KINDS = {"wrong answer", "unclear", "typo", "missing", "bug", "idea", "other"}
+
+
+def clean1(x, n):
+    return re.sub(r"\s+", " ", str(x or "")).replace("|", "/").strip()[:n]
+
+
+def add_report(b):
+    comment = clean1(b.get("comment"), 600)
+    if not comment:
+        raise ValueError("write a short comment")
+    kind = b.get("kind") if b.get("kind") in REPORT_KINDS else "other"
+    line = (f"- [ ] {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')} | {clean1(b.get('module'), 30) or 'app'} | "
+            f"{clean1(b.get('ref'), 200) or '-'} | {kind} | {comment}")
+    if b.get("text"):
+        line += f" — item: \"{clean1(b.get('text'), 240)}\""
+    if not read(REPORTS_REL):
+        write(REPORTS_REL, REPORTS_HEAD)
+    append(REPORTS_REL, line + "\n")
+    return line
+
+
+def list_reports():
+    out = []
+    for ln in read(REPORTS_REL).splitlines():
+        m = re.match(r"^- \[( |x|X)\] (.+)$", ln)
+        if m:
+            parts = [x.strip() for x in m.group(2).split(" | ")]
+            out.append({"done": m.group(1) != " ", "when": parts[0] if parts else "", "module": parts[1] if len(parts) > 1 else "",
+                        "ref": parts[2] if len(parts) > 2 else "", "kind": parts[3] if len(parts) > 3 else "",
+                        "comment": " | ".join(parts[4:]) if len(parts) > 4 else ""})
+    return out[::-1]
+
+
 def parse_tips():
     """Dream App/tips/tips.md -> [{"name": section, "tips": [...]}]. Missing file -> []."""
     path = os.path.join(APP_DIR, "tips", "tips.md")
@@ -268,7 +306,7 @@ FAILS = []
 LOCK = threading.Lock()
 FILE_LOCK = threading.RLock()
 MUTATING = {"/api/settings", "/api/timer", "/api/sessions", "/api/save", "/api/card", "/api/quiz-result", "/api/log",
-            "/api/inbox", "/api/focus", "/api/agenda/check", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
+            "/api/inbox", "/api/focus", "/api/agenda/check", "/api/report", "/api/password", "/api/webauthn/register", "/api/webauthn/remove", "/api/webauthn/login"}
 
 
 def auth_exists():
@@ -1083,6 +1121,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(parse_quiz(q.get("path", [""])[0]))
             if p == "/api/labs":
                 return self._json(scan_labs())
+            if p == "/api/reports":
+                return self._json(list_reports())
             if p == "/api/agenda":
                 return self._json(today_agenda(q.get("date", [None])[0]))
             if p == "/api/widget/status":
@@ -1258,6 +1298,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(400, str(e))
                 write(A("config/settings.json"), json.dumps(st, indent=2, ensure_ascii=False))
                 return self._json(st["timer"])
+            if p == "/api/report":
+                try:
+                    return self._json({"ok": True, "line": add_report(b)})
+                except (ValueError, TypeError) as e:
+                    return self._send(400, str(e))
             if p == "/api/agenda/check":
                 try:
                     return self._json(ag_update(b))
@@ -1504,6 +1549,10 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .hc-time{background:rgba(10,132,255,.22);color:#64a8ff}.hc-dur{background:rgba(255,159,10,.2);color:#ffb340}
 .hc-speed{background:rgba(191,90,242,.22);color:#d18cff}.hc-log{background:rgba(48,209,88,.18);color:#30d158}
 .hc-log code{background:transparent;color:inherit}
+#reportbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}
+.repcard{max-width:560px}.repwhere{background:var(--card2);border-radius:10px;padding:8px 12px;margin:6px 0 10px;text-align:left}
+.repkinds{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.repcard textarea{width:100%;border-radius:10px;padding:10px 12px;font:inherit;background:var(--field);color:var(--text);border:1px solid var(--line2);resize:vertical}
+.replist{margin-top:12px;text-align:left;border-top:1px solid var(--line);padding-top:8px;max-height:180px;overflow:auto}.repitem{font-size:12.5px;padding:3px 0}.repitem.done{opacity:.6}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
 .qnav{justify-content:space-between;margin-top:14px}.qnav #next{margin-left:auto}
@@ -1612,7 +1661,7 @@ body::before{content:"";position:fixed;inset:-25%;background:var(--wall);z-index
    <div id="sync"><span class="dot ok"></span>Synced <span id="synclbl"></span></div>
    <div class="row between" style="margin:0"><span class="me"><span class="miniav" id="whoav">A</span><span id="who"></span></span><button class="ghost" id="restartbtn" title="Restart the app — loads the latest version (stays signed in)" style="padding:5px 9px;font-size:12px">🔄</button><button class="ghost" id="logout" style="padding:5px 10px;font-size:12px">Sign out</button></div>
   </div></aside>
- <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><div id="clock">--:--</div></header><main id="main"></main></div>
+ <div id="mainwrap"><header id="top" class="glass"><div id="ptitle"></div><div id="nowpill"></div><button class="ghost" id="reportbtn" title="Something wrong or unclear on this page? Report it — Claude fixes it">🚩 Report</button><div id="clock">--:--</div></header><main id="main"></main></div>
 </div>
 <div id="toasts"></div>
 <script>
@@ -1690,6 +1739,25 @@ function applyTheme(s){s=s||S;const th=s.theme==='system'?(matchMedia('(prefers-
   try{localStorage.setItem('dr_look',JSON.stringify({theme:s.theme,accent:s.accent,accent2:s.accent2}));}catch(e){}}
 try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
+
+/* ---------- 🚩 report a problem on the current page / item (quiz question, flashcard, note, mind map, plan…) ---------- */
+const VIEW_NAMES={today:'Today',focus:'Focus',stats:'Statistics',cards:'Flashcards',quiz:'Quiz',labs:'Labs',mistakes:'Mistakes',notes:'Notes',mindmap:'Mind map',settings:'Settings'};
+async function openReport(){
+  const ctx=STATE.reportCtx||{module:VIEW_NAMES[STATE.view]||STATE.view||'app',ref:'',text:''};
+  let list=[];try{list=await api('/api/reports');}catch(e){}
+  const open=list.filter(r=>!r.done),fixed=list.filter(r=>r.done).slice(0,5);
+  let box=$('#drpop');if(!box){box=document.createElement('div');box.id='drpop';document.body.appendChild(box);}
+  box.dataset.kind='';box.innerHTML=`<div class="popcard glass repcard"><div class="popicon">🚩</div><div class="poptitle">Report a problem</div>
+    <div class="repwhere"><b>${esc(ctx.module)}</b>${ctx.ref?' · '+esc(ctx.ref):''}${ctx.text?`<div class="lbl small">“${esc(ctx.text.slice(0,160))}${ctx.text.length>160?'…':''}”</div>`:''}</div>
+    <div class="repkinds">${['wrong answer','unclear','typo','missing','bug','idea','other'].map((k,j)=>`<label class="chipck"><input type="radio" name="rk" value="${k}" ${j===(ctx.module==='Quiz'||ctx.module==='Flashcards'?0:4)?'checked':''}><span>${{'wrong answer':'❌ Wrong answer',unclear:'🤔 Unclear',typo:'✏️ Typo',missing:'🕳️ Missing',bug:'🐞 Bug',idea:'💡 Idea',other:'💬 Other'}[k]}</span></label>`).join('')}</div>
+    <textarea id="repc" rows="3" placeholder="What's wrong? e.g. option B is also correct because…, or the answer should be 10,000 not 1,000"></textarea>
+    <div class="popbtns"><button class="ghost" id="repx">Cancel</button><button id="repgo">🚩 Send report</button></div>
+    ${open.length||fixed.length?`<div class="replist"><div class="lbl small">${open.length} open · Claude fixes these in the next session</div>${open.slice(0,6).map(r=>`<div class="repitem">⏳ <b>${esc(r.module)}</b> ${esc(r.ref)} — ${esc(r.comment.slice(0,90))}</div>`).join('')}${fixed.map(r=>`<div class="repitem done">✅ <b>${esc(r.module)}</b> ${esc(r.ref)} — ${esc(r.comment.slice(0,90))}</div>`).join('')}</div>`:''}</div>`;
+  box.hidden=false;STATE.editing=true;const close=()=>{box.hidden=true;STATE.editing=false;};
+  $('#repx').onclick=close;setTimeout(()=>$('#repc').focus(),50);
+  $('#repc').onkeydown=e=>e.stopPropagation();
+  $('#repgo').onclick=async()=>{const kind=(box.querySelector('input[name="rk"]:checked')||{}).value||'other';
+    try{await api('/api/report',{module:ctx.module,ref:ctx.ref,text:ctx.text,kind,comment:$('#repc').value});close();toast('🚩 Reported — Claude will check and fix it');}catch(e){toast(e.message,'err');}};}
 
 /* ---------- ✅ agenda ticks + remarks (saved to data/agenda-checks.json; Claude reads them in the nudge) ---------- */
 function wireAgenda(ag){
@@ -1801,7 +1869,7 @@ async function boot(){
   setTimeout(bubbleStatus,5000);
   if(!window._tipsShown){window._tipsShown=true;setTimeout(showTipsPopup,700);}
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
-  $('#restartbtn').onclick=()=>restartApp();
+  $('#restartbtn').onclick=()=>restartApp();$('#reportbtn').onclick=()=>openReport();
   $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
   if(S.notifications&&'Notification' in window&&Notification.permission==='default')toast('Tip: Settings → enable desktop notifications for schedule alerts');
@@ -1855,7 +1923,7 @@ function nav(){const s=$('#navlist');s.innerHTML='';let g=0;NAV.forEach(([k,icon
   const cur=NAV.find(n=>n[0]===STATE.view);const pt=$('#ptitle');if(pt)pt.textContent=cur?cur[2]:'';}
 function globalKeys(e){if(e.altKey&&/^[1-9]$/.test(e.key)){e.preventDefault();go(NAV[+e.key-1][0]);}}
 async function go(k,silent){
-  const m=$('#main');const top=m.scrollTop;
+  const m=$('#main');const top=m.scrollTop;if(!silent)STATE.reportCtx=null;
   if(!silent){STATE.view=k;STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
   try{
     if(k==='today')await vToday(m);else if(k==='cards')await vCards(m);else if(k==='quiz')await vQuiz(m);
@@ -2549,7 +2617,7 @@ async function vCards(m){
       m.innerHTML='<div class="view">'+head()+`<div class="glass card center" style="padding:40px"><div style="font-size:52px">✅</div><h2>End of this set</h2><div class="lbl">${done} graded this session</div>
        <div class="row center"><button class="ghost" id="back1">‹ Go back</button><button id="again">↺ Start over</button></div></div></div>`;
       hook();$('#back1').onclick=()=>{i=queue.length-1;draw();};$('#again').onclick=()=>{i=0;draw();};if(mode==='due'&&done)confetti();return;}
-    STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];
+    STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];STATE.reportCtx={module:'Flashcards',ref:`${c.deck||''} · card ${i+1}`,text:(c.q||'')+(c.a?' → '+c.a:'')};
     m.innerHTML='<div class="view">'+head()+`<div class="bar" style="max-width:760px;margin:6px auto 0"><i style="width:${100*(i+1)/queue.length}%"></i></div>
      <div class="lbl center">${i+1} / ${queue.length} · ${esc(c.deck)} · box ${c.box}${g?` · <b style="color:${g==='knew'?'var(--ok)':g==='partial'?'#ffd60a':'var(--bad)'}">${g==='knew'?'✓ knew it':g==='partial'?'🟡 partly':'✗ missed'}</b>`:c.last==='partial'?' · <b style="color:#ffd60a">🟡 partly last time</b>':''}</div>
      <div class="flip" id="flip"><div class="flipin"><div class="face glass"><span class="tag">Question</span>${md(c.q)}</div><div class="face back glass"><span class="tag">Answer</span>${md(c.a)}</div></div></div>
@@ -2608,6 +2676,7 @@ async function runQuiz(m,rel){
     $('#back').onclick=()=>go('quiz');$('#again').onclick=()=>runQuiz(m,rel);};
   const draw=()=>{
     const n=qz.questions.length;if(i>=n)return finish();
+    STATE.reportCtx={module:'Quiz',ref:`${rel.split('/').pop()} · Q${i+1}`,text:(qz.questions[i]||{}).q||''};
     const q=qz.questions[i],a=ans[i],done=a!==undefined,score=ans.filter((x,j)=>x!==undefined&&x!=='skip'&&qz.questions[j].opts[x].ok).length,left=n-ans.filter(x=>x!==undefined).length;
     m.innerHTML=`<div class="view"><h1 class="page">${esc(qz.title)}</h1><div class="sub">Question ${i+1} of ${n} · score ${score} · ${left} left</div><div class="bar"><i style="width:${100*(n-left)/n}%"></i></div>
      <div class="qdots">${qz.questions.map((_,j)=>{const x=ans[j];const c=x===undefined?'':x==='skip'?'skip':qz.questions[j].opts[x].ok?'ok':'bad';return `<button class="qdot ${c} ${j===i?'cur':''}" data-j="${j}" title="Question ${j+1}">${j+1}</button>`;}).join('')}</div>

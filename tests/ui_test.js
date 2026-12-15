@@ -142,6 +142,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("👑 a second window doesn't end phases or alert while another window owns the timer", ev("STATE.leader===false&&T.phase==='break'") && !popup().includes("Break over"), ev("STATE.leader+' '+T.phase"));
   ev("localStorage.removeItem('dr_leader');timerTick();"); await sleep(300);
   check("👑 when the owner window is gone, this window takes over", ev("STATE.leader===true"));
+  // 13. 🚩 report from a quiz question
+  if (qrel) {
+    ev(`runQuiz(document.getElementById('main'),${JSON.stringify(qrel)})`); await sleep(800);
+    await ev("openReport()"); await sleep(300);
+    const d2 = w.document;
+    check("🚩 report dialog names the exact quiz question", (d2.querySelector(".repwhere") || {}).textContent.includes("Q1"), (d2.querySelector(".repwhere") || {}).textContent);
+    d2.getElementById("repc").value = "answer looks wrong"; d2.getElementById("repgo").click(); await sleep(500);
+    const rl = await (await fetch(base + "/api/reports", { headers: { Cookie: cookie } })).json();
+    check("🚩 report sent from the dialog", rl.some(r => r.comment.includes("answer looks wrong") && r.module === "Quiz"), JSON.stringify(rl[0]));
+  }
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

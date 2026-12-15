@@ -347,6 +347,16 @@ def api(S):
     check(S, "/api/version says whether an app window is open (notification click reuses it)", "window" in json.loads(body))
 
     M.write(M.A("quizzes/ui-set1.md"), "# UI quiz\n\n## Q1. One?\n- [x] yes\n- [ ] no\n> because\n\n## Q2. Two?\n- [ ] a\n- [x] b\n\n## Q3. Three?\n- [x] c\n- [ ] d\n")
+    # 🚩 reports
+    st, body, _ = ADMIN.post("/api/report", {"module": "Quiz", "ref": "az-700-set5.md · Q3", "kind": "wrong answer",
+                                             "comment": "B is also right | because\nNSG + UDR", "text": "Which hop…"})
+    check(S, "🚩 report saved to inbox/reports.md as an open line", st == 200 and "- [ ] " in M.read(M.A("inbox/reports.md")) and "az-700-set5.md · Q3" in M.read(M.A("inbox/reports.md")))
+    check(S, "🚩 pipes/newlines in a comment can't break the line format", "B is also right / because NSG + UDR" in M.read(M.A("inbox/reports.md")))
+    check(S, "🚩 empty comment rejected", ADMIN.post("/api/report", {"module": "Quiz", "comment": "  "})[0] == 400)
+    M.append(M.A("inbox/reports.md"), "- [x] 2026-12-01 10:00 | Notes | az-700.md | typo | fix x → fixed: corrected\n")
+    rl = json.loads(ADMIN.get("/api/reports")[1])
+    check(S, "🚩 /api/reports lists open and fixed, newest first", rl[0]["done"] is True and rl[1]["done"] is False and rl[1]["kind"] == "wrong answer", str(rl)[:200])
+    check(S, "🚩 reports need sign-in", anon.post("/api/report", {"comment": "x"})[0] == 401 and anon.get("/api/reports")[0] == 401)
     # 🖥️ App & bubble settings
     st, body, _ = ADMIN.get("/api/settings")
     s0 = json.loads(body)

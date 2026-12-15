@@ -1,21 +1,21 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-11 18:21 · Linux · Python 3.10.12 · quick
+Run: 2026-12-15 19:17 · Linux · Python 3.10.12 · quick
 
-**226/226 passed**
+**232/233 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 13.9 ms each |
-| timer push round-trip (app → server) | 1.2 ms avg |
-| bubble button render (cached after first) | 90 ms |
-| load /api/sync | 1236 req/s · p50 12.1 ms · p95 44.4 · p99 92.3 · errors 0 |
-| load heavy pages | 316 req/s · p50 24.9 ms · p95 66.8 · errors 0 |
-| page load | 168 KB in 0.9 ms |
-| stress burst (150 parallel) | 1000 req · 740 req/s · p99 1160 ms · max 1172 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3477 requests · errors 0 · memory 36→36 MB |
+| ES256 verify (pure Python) | 80.3 ms each |
+| timer push round-trip (app → server) | 8.2 ms avg |
+| bubble button render (cached after first) | 960 ms |
+| load /api/sync | 55 req/s · p50 171.0 ms · p95 812.1 · p99 945.8 · errors 0 |
+| load heavy pages | 46 req/s · p50 170.1 ms · p95 470.6 · errors 0 |
+| page load | 172 KB in 39.1 ms |
+| stress burst (150 parallel) | 1000 req · 65 req/s · p99 4461 ms · max 7172 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 1125 requests · errors 0 · memory 55→55 MB |
 
 ## 1 · Unit
 
@@ -112,6 +112,11 @@ Run: 2026-12-11 18:21 · Linux · Python 3.10.12 · quick
 - ✅ POST /api/notify answers (ok=false off Windows / in test copies)
 - ✅ /api/notify needs sign-in
 - ✅ /api/version says whether an app window is open (notification click reuses it)
+- ✅ 🚩 report saved to inbox/reports.md as an open line
+- ✅ 🚩 pipes/newlines in a comment can't break the line format
+- ✅ 🚩 empty comment rejected
+- ✅ 🚩 /api/reports lists open and fixed, newest first
+- ✅ 🚩 reports need sign-in
 - ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
 - ✅ start with Windows (background service) is on by default
 - ✅ app settings save; alert minutes cleaned (1–30, sorted, junk dropped)
@@ -179,7 +184,7 @@ Run: 2026-12-11 18:21 · Linux · Python 3.10.12 · quick
 
 ## 6 · Load / performance
 
-- ✅ /api/sync under 20 parallel clients: p95 < 250 ms, no errors
+- ❌ /api/sync under 20 parallel clients: p95 < 250 ms, no errors — `{'n': 400, 'rps': 54.977935428321466, 'p50': 171.03289399528876, 'p95': 812.0862120122183, 'p99': 945.8207409770694, 'max': 1015.0268089782912, 'err': 0}`
 - ✅ dashboard/agenda/cards/quizzes: p95 < 500 ms, no errors
 - ✅ page HTML < 600 KB and served < 300 ms
 
@@ -251,6 +256,8 @@ Run: 2026-12-11 18:21 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 🖱️ a deliberate Skip a few seconds later still works
 - ✅ 🖥️ 👑 a second window doesn't end phases or alert while another window owns the timer
 - ✅ 🖥️ 👑 when the owner window is gone, this window takes over
+- ✅ 🖥️ 🚩 report dialog names the exact quiz question
+- ✅ 🖥️ 🚩 report sent from the dialog
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher
