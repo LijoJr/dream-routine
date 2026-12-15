@@ -153,6 +153,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const rl = await (await fetch(base + "/api/reports", { headers: { Cookie: cookie } })).json();
     check("🚩 report sent from the dialog", rl.some(r => r.comment.includes("answer looks wrong") && r.module === "Quiz"), JSON.stringify(rl[0]));
   }
+  // 14. 🎓 quiz course filter + 📌 remembered choices + 🏷️ hover info
+  ev("STATE.qc=null;go('quiz')"); await sleep(1200);
+  const d3 = w.document;
+  const chips = [...d3.querySelectorAll("[data-qc]")].map(b => b.dataset.qc);
+  check("🎓 quiz shows course chips (All + each course)", chips.includes("all") && chips.length >= 2, chips.join(","));
+  const other = chips.find(c => c !== "all" && c !== ev("STATE.qc"));
+  if (other) { d3.querySelector(`[data-qc="${other}"]`).click(); await sleep(800);
+    check("🎓 picking a course shows only that course's quizzes", [...d3.querySelectorAll(".qcard h3")].length >= 1 && ev("STATE.qc") === other);
+    ev("go('today')"); await sleep(800); ev("go('quiz')"); await sleep(900);
+    check("📌 coming back to Quiz keeps the chosen course", ev("STATE.qc") === other && d3.querySelector(`[data-qc="${other}"]`).classList.contains("on"));
+  }
+  check("📌 choices are saved for the next app start", JSON.parse(ev("localStorage.getItem('dr_ui')")).view === "quiz");
+  ev("const _c=document.createElement('button');_c.className='chip';_c.id='ctest';_c.textContent='AZ-700';document.getElementById('main').appendChild(_c);const _k=document.createElement('span');_k.className='tag2';_k.id='ctest2';_k.textContent='cka';document.getElementById('main').appendChild(_k);courseTips(document.body);");
+  check("🏷️ hovering AZ-700 explains it (Azure Network Engineer Associate)", /Network Engineer Associate/.test(d3.getElementById("ctest").title), d3.getElementById("ctest").title);
+  check("🏷️ hovering CKA explains it (Certified Kubernetes Administrator)", /Certified Kubernetes Administrator/.test(d3.getElementById("ctest2").title));
+  ev("go('cards')"); await sleep(1200);
+  const deckBtn = [...d3.querySelectorAll("[data-deck]")].find(b => b.dataset.deck !== "all");
+  if (deckBtn) { const dk = deckBtn.dataset.deck; deckBtn.click(); await sleep(300); ev("go('today')"); await sleep(700); ev("go('cards')"); await sleep(1000);
+    check("📌 flashcards remember the deck", (d3.querySelector(`[data-deck="${dk}"]`) || {}).classList.contains("on"), dk); }
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

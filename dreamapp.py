@@ -1671,6 +1671,24 @@ const md=t=>window.marked?marked.parse(t||''):'<pre>'+esc(t)+'</pre>';
 const mdi=t=>window.marked?marked.parseInline(t||''):esc(t);
 let S=null;
 const STATE={view:'today',editing:false,fp:null,lastSync:0,blocks:[],fired:{},loops:[]};
+/* 📌 remember where I was (his ask, Dec 15): last page, quiz course + status filter, flashcard deck/mode/position, mind map, note */
+const UI_KEYS=['view','qc','qf','cards','mind','note'];
+try{const u=JSON.parse(localStorage.getItem('dr_ui')||'{}');UI_KEYS.forEach(k=>{if(u[k]!=null)STATE[k]=u[k];});}catch(e){}
+function uiSave(){try{const u={};UI_KEYS.forEach(k=>{if(STATE[k]!=null)u[k]=STATE[k];});localStorage.setItem('dr_ui',JSON.stringify(u));}catch(e){}}
+/* 🏷️ hover info for course codes anywhere in the app (chips, decks, labels, mind maps) */
+const COURSES={'az-700':'AZ-700 · Designing and Implementing Microsoft Azure Networking Solutions → Azure Network Engineer Associate',
+  'az-400':'AZ-400 · Designing and Implementing Microsoft DevOps Solutions → DevOps Engineer Expert (passed Nov 17 2026)',
+  'az-104':'AZ-104 · Microsoft Azure Administrator → Azure Administrator Associate',
+  'az-900':'AZ-900 · Microsoft Azure Fundamentals','az-401':'AZ-401 · Agentic DevOps (successor to AZ-400)',
+  'sc-100':'SC-100 · Microsoft Cybersecurity Architect (Expert)','sc-500':'SC-500 · Microsoft security exam (optional 2027 backlog)',
+  'cka':'CKA · Certified Kubernetes Administrator (Linux Foundation / CNCF), hands-on exam',
+  'ckad':'CKAD · Certified Kubernetes Application Developer','gh-300':'GH-300 · GitHub Copilot',
+  'quiz-misses':'Questions you missed in quizzes — turned into cards automatically'};
+function courseInfo(t){const m=String(t||'').toLowerCase().match(/\b(az-\d{3}|sc-\d{3}|gh-\d{3}|ckad|cka|quiz-misses)\b/);return m?COURSES[m[1]]:'';}
+function courseTips(root){(root||document).querySelectorAll('button,.chip,.tag2,.tag,h3,.mm,.nb,option,.qbadge,.lbl').forEach(el=>{
+  if(el.title||el.dataset.ct)return;const t=el.textContent||'';if(t.length>80)return;const info=courseInfo(t);if(info){el.title=info;el.dataset.ct='1';}});}
+new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
+  clearTimeout(STATE._ct);STATE._ct=setTimeout(()=>courseTips(document.body),150);}).observe(document.documentElement,{childList:true,subtree:true});
 const ICONS={
  home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
  timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
@@ -1924,7 +1942,7 @@ function nav(){const s=$('#navlist');s.innerHTML='';let g=0;NAV.forEach(([k,icon
 function globalKeys(e){if(e.altKey&&/^[1-9]$/.test(e.key)){e.preventDefault();go(NAV[+e.key-1][0]);}}
 async function go(k,silent){
   const m=$('#main');const top=m.scrollTop;if(!silent)STATE.reportCtx=null;
-  if(!silent){STATE.view=k;STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
+  if(!silent){STATE.view=k;uiSave();STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
   try{
     if(k==='today')await vToday(m);else if(k==='cards')await vCards(m);else if(k==='quiz')await vQuiz(m);
     else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);else if(k==='mindmap')await vMind(m);
@@ -2010,7 +2028,7 @@ async function vMind(m){
   if(!list.length){m.innerHTML='<div class="view"><h1 class="page">Mind map</h1><div class="glass card lbl">Create a note whose file name contains "mindmap" (e.g. notes/my-mindmap.md) with one ## section per family of look-alike topics, each with a comparison table.</div></div>';return;}
   STATE.mind=list.includes(STATE.mind)?STATE.mind:list[0];
   m.innerHTML=`<div class="view"><h1 class="page">Mind map</h1><div class="sub">🧠 Compare look-alike topics: learn the shared base once, then only the differences.</div>${list.length>1?`<div class="row">${list.map(n=>`<button class="chip mm ${n===STATE.mind?'on':''}" data-p="${esc(n)}">🧠 ${esc(n.replace('notes/','').replace(/\.md$/,'').replace(/[-_ ]?mind[-_ ]?map/i,'').toUpperCase()||'MAP')}</button>`).join('')}</div>`:''}<div id="rd"></div></div>`;
-  m.querySelectorAll('.mm').forEach(b=>b.onclick=()=>{STATE.mind=b.dataset.p;vMind(m);});
+  m.querySelectorAll('.mm').forEach(b=>b.onclick=()=>{STATE.mind=b.dataset.p;uiSave();vMind(m);});
   const t=await api('/api/file?path='+encodeURIComponent(STATE.mind));
   const tree=mindTree(t);
   if(tree){const mv=document.createElement('div');mv.className='glass card mapviz';
@@ -2591,7 +2609,8 @@ async function vToday(m){
 /* ---------- flashcards ---------- */
 async function vCards(m){
   const d=await api('/api/cards'),decks=[...new Set(d.cards.map(c=>c.deck))];
-  let deck='all',mode='due',shuffle=false,queue=[],i=0,flipped=false;
+  const mem=STATE.cards||{};let deck=mem.deck&&(mem.deck==='all'||decks.includes(mem.deck))?mem.deck:'all',mode=mem.mode||'due',shuffle=!!mem.shuffle,queue=[],i=0,flipped=false;
+  const remember=()=>{STATE.cards={deck,mode,shuffle,i};uiSave();};let firstBuild=true;
   const graded={};
   const shuf=a=>{a=a.slice();for(let k=a.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[a[k],a[j]]=[a[j],a[k]];}return a;};
   const head=()=>{const due=d.cards.filter(c=>c.due_now).length;
@@ -2601,15 +2620,17 @@ async function vCards(m){
      <button class="chip ${shuffle?'on':''}" id="shuf">Shuffle</button></div>
     <div class="row">${['all',...decks].map(x=>`<button class="chip ${x===deck?'on':''}" data-deck="${esc(x)}">${x==='all'?'All decks':esc(x)}</button>`).join('')}</div>`;};
   const hook=()=>{
-    m.querySelectorAll('[data-deck]').forEach(b=>b.onclick=()=>{deck=b.dataset.deck;build();});
-    m.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;build();});
-    const s=$('#shuf');if(s)s.onclick=()=>{shuffle=!shuffle;build();};};
+    m.querySelectorAll('[data-deck]').forEach(b=>b.onclick=()=>{deck=b.dataset.deck;build();remember();});
+    m.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;build();remember();});
+    const s=$('#shuf');if(s)s.onclick=()=>{shuffle=!shuffle;build();remember();};};
   const build=()=>{
     let q=d.cards.filter(c=>deck==='all'||c.deck===deck);
     if(mode==='due')q=q.filter(c=>c.due_now);
     if(mode==='missed')q=q.filter(c=>graded[c.id]==='miss'||(!graded[c.id]&&c.last==='miss')||(c.box===1&&!c.due_now&&c.last!=='partial'));
     if(mode==='partial')q=q.filter(c=>graded[c.id]==='partial'||(!graded[c.id]&&c.last==='partial'));
-    queue=shuffle?shuf(q):q;i=0;draw();};
+    queue=shuffle?shuf(q):q;i=0;
+    if(firstBuild){firstBuild=false;if(mode!=='due'&&!shuffle&&mem.i>0&&mem.i<queue.length)i=mem.i;}  /* back where I left off (All / Partly / Missed) */
+    draw();};
   const draw=()=>{
     if(!queue.length){STATE.editing=false;
       m.innerHTML='<div class="view">'+head()+`<div class="glass card center" style="padding:40px"><div style="font-size:52px">${mode==='due'?'🎉':'🗂️'}</div><h2>${mode==='due'?'All caught up':'Nothing here'}</h2><div class="lbl">${mode==='due'?'Switch to "All cards" to revisit anything, any time.':'Try another deck or mode.'}</div></div></div>`;hook();return;}
@@ -2617,7 +2638,7 @@ async function vCards(m){
       m.innerHTML='<div class="view">'+head()+`<div class="glass card center" style="padding:40px"><div style="font-size:52px">✅</div><h2>End of this set</h2><div class="lbl">${done} graded this session</div>
        <div class="row center"><button class="ghost" id="back1">‹ Go back</button><button id="again">↺ Start over</button></div></div></div>`;
       hook();$('#back1').onclick=()=>{i=queue.length-1;draw();};$('#again').onclick=()=>{i=0;draw();};if(mode==='due'&&done)confetti();return;}
-    STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];STATE.reportCtx={module:'Flashcards',ref:`${c.deck||''} · card ${i+1}`,text:(c.q||'')+(c.a?' → '+c.a:'')};
+    STATE.editing=true;const c=queue[i];flipped=false;const g=graded[c.id];if(!firstBuild){STATE.cards={deck,mode,shuffle,i};uiSave();}STATE.reportCtx={module:'Flashcards',ref:`${c.deck||''} · card ${i+1}`,text:(c.q||'')+(c.a?' → '+c.a:'')};
     m.innerHTML='<div class="view">'+head()+`<div class="bar" style="max-width:760px;margin:6px auto 0"><i style="width:${100*(i+1)/queue.length}%"></i></div>
      <div class="lbl center">${i+1} / ${queue.length} · ${esc(c.deck)} · box ${c.box}${g?` · <b style="color:${g==='knew'?'var(--ok)':g==='partial'?'#ffd60a':'var(--bad)'}">${g==='knew'?'✓ knew it':g==='partial'?'🟡 partly':'✗ missed'}</b>`:c.last==='partial'?' · <b style="color:#ffd60a">🟡 partly last time</b>':''}</div>
      <div class="flip" id="flip"><div class="flipin"><div class="face glass"><span class="tag">Question</span>${md(c.q)}</div><div class="face back glass"><span class="tag">Answer</span>${md(c.a)}</div></div></div>
@@ -2646,19 +2667,26 @@ async function vQuiz(m){
   const st=q=>q.attempts?(q.last<70?'low':q.last<85?'mid':'good'):'new';
   const rank={new:0,low:1,mid:2,good:3};
   STATE.qf=STATE.qf||'focus';
-  const cnt=k=>list.filter(q=>st(q)===k).length;
-  let show=list.map((q,k)=>({q,k}));
+  /* level 1: course (AZ-700, AZ-400, CKA…) — from the file name; level 2: status */
+  const course=q=>{const b=q.rel.split('/').pop().replace(/\.md$/,'').replace(/^wrong-/,'').replace(/-set\d+$/,'');return b.toUpperCase();};
+  const courses=[...new Set(list.map(course))].sort((a,b)=>/700/.test(b)-/700/.test(a)||a.localeCompare(b));
+  if(!STATE.qc||(STATE.qc!=='all'&&!courses.includes(STATE.qc)))STATE.qc=courses.find(c=>/AZ-700/.test(c))||'all';
+  const inC=list.filter(q=>STATE.qc==='all'||course(q)===STATE.qc);
+  const cnt=k=>inC.filter(q=>st(q)===k).length;
+  let show=list.map((q,k)=>({q,k})).filter(x=>STATE.qc==='all'||course(x.q)===STATE.qc);
   if(STATE.qf==='focus')show.sort((a,b)=>(a.q.rel.includes('wrong-')?-1:0)-(b.q.rel.includes('wrong-')?-1:0)||rank[st(a.q)]-rank[st(b.q)]||(a.q.last??-1)-(b.q.last??-1));
   else if(STATE.qf!=='all')show=show.filter(x=>st(x.q)===STATE.qf);
   const badge=q=>{const s=st(q);return s==='new'?'<span class="qbadge qb-new">🆕 Not attempted</span>':`<span class="qbadge qb-${s}">${s==='low'?'🔴':s==='mid'?'🟡':'✅'} Last ${q.last}%</span>`;};
   m.innerHTML=`<div class="view"><h1 class="page">Quiz</h1><div class="sub">Scores go to the Sunday review. Every missed question becomes a flashcard automatically.</div>
+   <div class="row qcourses">${['all',...courses].map(c=>`<button class="chip ${STATE.qc===c?'on':''}" data-qc="${esc(c)}">${c==='all'?'📚 All courses':'🎓 '+esc(c)} <span class="lbl">${c==='all'?list.length:list.filter(q=>course(q)===c).length}</span></button>`).join('')}</div>
    <div class="doctools"><div class="seg">${[['focus','🎯 Focus first'],['new',`🆕 New (${cnt('new')})`],['low',`🔴 Below 70% (${cnt('low')})`],['mid',`🟡 70–84% (${cnt('mid')})`],['good',`✅ 85%+ (${cnt('good')})`],['all','📋 All']].map(([k,l])=>`<button data-qf="${k}" class="${STATE.qf===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div class="grid">${show.map(({q,k})=>`<div class="glass card clickable qcard qs-${st(q)}" data-k="${k}">
      <div class="row between" style="margin:0 0 10px">${ic('quiz','#bf5af2',40)}${badge(q)}</div>
      <h3>${esc(q.title)}</h3>
      <div class="lbl">${q.count} questions${q.attempts?` · 🔁 ${q.attempts} attempt${q.attempts>1?'s':''} · 🏆 best ${q.best}% · 📅 ${esc(q.last_when.slice(0,10))}`:''}</div>
      <div class="qgo">${q.attempts?'🔁 Retry':'▶️ Start'}</div></div>`).join('')||'<div class="lbl">Nothing in this filter. 🎉</div>'}</div></div>`;
-  m.querySelectorAll('[data-qf]').forEach(b=>b.onclick=()=>{STATE.qf=b.dataset.qf;vQuiz(m);});
+  m.querySelectorAll('[data-qf]').forEach(b=>b.onclick=()=>{STATE.qf=b.dataset.qf;uiSave();vQuiz(m);});
+  m.querySelectorAll('[data-qc]').forEach(b=>b.onclick=()=>{STATE.qc=b.dataset.qc;uiSave();vQuiz(m);});
   m.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>runQuiz(m,list[+el.dataset.k].rel));
 }
 async function runQuiz(m,rel){
@@ -2728,7 +2756,7 @@ async function vNotes(m){
   STATE.note=STATE.note&&list.includes(STATE.note)?STATE.note:(list.find(n=>/az-700/i.test(n))||list[0]);
   m.innerHTML=`<div class="view"><h1 class="page">Notes</h1><div class="sub">💡 After every video: Point | Artifact | Use. Start a line with <b>?</b> for a gap — it shows up below as ❓ and becomes a flashcard.</div>
    <div class="row">${list.map(n=>`<button class="chip nb" data-p="${esc(n)}">${nemo(n)} ${esc(n.replace('notes/','').replace(/\.md$/,''))}</button>`).join('')}</div><div id="ned"></div></div>`;
-  m.querySelectorAll('.nb').forEach(b=>b.onclick=()=>{STATE.note=b.dataset.p;readNote(b.dataset.p);});
+  m.querySelectorAll('.nb').forEach(b=>b.onclick=()=>{STATE.note=b.dataset.p;uiSave();readNote(b.dataset.p);});
   if(list.length)readNote(STATE.note);
 }
 async function readNote(p){

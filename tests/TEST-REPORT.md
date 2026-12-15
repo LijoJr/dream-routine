@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-15 19:21 · Linux · Python 3.10.12 · quick
+Run: 2026-12-15 23:57 · Linux · Python 3.10.12 · quick
 
-**234/234 passed**
+**240/240 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 72.3 ms each |
-| timer push round-trip (app → server) | 6.1 ms avg |
-| bubble button render (cached after first) | 555 ms |
-| load /api/sync | 133 req/s · p50 124.3 ms · p95 301.3 · p99 556.1 · errors 0 |
-| single client /api/sync | p50 5.9 ms · p95 22.1 ms |
-| load heavy pages | 53 req/s · p50 155.1 ms · p95 398.6 · errors 0 |
-| page load | 172 KB in 6.0 ms |
-| stress burst (150 parallel) | 1000 req · 94 req/s · p99 4489 ms · max 6436 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 1221 requests · errors 0 · memory 36→36 MB |
+| ES256 verify (pure Python) | 20.5 ms each |
+| timer push round-trip (app → server) | 1.0 ms avg |
+| bubble button render (cached after first) | 158 ms |
+| load /api/sync | 491 req/s · p50 24.3 ms · p95 162.8 · p99 223.4 · errors 0 |
+| single client /api/sync | p50 1.5 ms · p95 2.7 ms |
+| load heavy pages | 161 req/s · p50 47.9 ms · p95 126.5 · errors 0 |
+| page load | 176 KB in 1.7 ms |
+| stress burst (150 parallel) | 1000 req · 273 req/s · p99 1853 ms · max 2508 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3330 requests · errors 0 · memory 32→32 MB |
 
 ## 1 · Unit
 
@@ -260,6 +260,12 @@ Run: 2026-12-15 19:21 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 👑 when the owner window is gone, this window takes over
 - ✅ 🖥️ 🚩 report dialog names the exact quiz question
 - ✅ 🖥️ 🚩 report sent from the dialog
+- ✅ 🖥️ 🎓 quiz shows course chips (All + each course)
+- ✅ 🖥️ 🎓 picking a course shows only that course's quizzes
+- ✅ 🖥️ 📌 coming back to Quiz keeps the chosen course
+- ✅ 🖥️ 📌 choices are saved for the next app start
+- ✅ 🖥️ 🏷️ hovering AZ-700 explains it (Azure Network Engineer Associate)
+- ✅ 🖥️ 🏷️ hovering CKA explains it (Certified Kubernetes Administrator)
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

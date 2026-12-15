@@ -42,6 +42,12 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v4.8.0 — 2026-12-16
+- feat: 🎓 Quiz has two filter levels like Flashcards — first the course (📚 All · 🎓 AZ-700 · AZ-400 · …, taken from the file name, wrong-answer banks included), then the status (🎯 Focus first · 🆕 New · 🔴 · 🟡 · ✅ · 📋 All); counts follow the chosen course
+- feat: 🏷️ hover any course code anywhere (chips, decks, mind map, labels) to see what it is — e.g. AZ-700 → "Designing and Implementing Microsoft Azure Networking Solutions → Azure Network Engineer Associate", CKA → "Certified Kubernetes Administrator"
+- feat: 📌 the app remembers where you were: last page (also after a restart), quiz course + filter, flashcard deck / mode / shuffle and your position in All / Partly / Missed, selected mind map and note
+- test: 240 checks
+
 ## v4.7.0 — 2026-12-15
 - feat: 🚩 Report button in the top bar on every page — say what's wrong (❌ wrong answer · 🤔 unclear · ✏️ typo · 🕳️ missing · 🐞 bug · 💡 idea) with a comment. On a quiz question or flashcard it records exactly which one (file · Q number · the text). Saved to `inbox/reports.md`; Claude checks every open report each session, fixes the source and ticks it; the dialog shows your open and recently fixed reports
 - test: 234 checks (+ report API + browser flow); load test now checks one-window latency (real use) separately from the 20-client stress number
