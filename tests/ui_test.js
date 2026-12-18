@@ -220,6 +220,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ev("go('quiz')"); await sleep(900);
   const qs2 = w.document.getElementById("qtim");
   check("🔘 quiz timer is an ON/OFF switch (role=switch) with a state label", qs2 && qs2.getAttribute("role") === "switch" && /OFF|ON/.test(qs2.parentElement.textContent));
+  // 17. 📚 today / goal for the bubble
+  ev("STATE.todaySaved=50;STATE.todayAt=Date.now();resetTimer(true);beginWork(false);T.endAt=Date.now()+(45-10)*60000;tsave();");
+  check("📚 bubble gets today's study = saved sessions + the running one (50 + 10 min)", ev("todayMin()") === 60, ev("todayMin()"));
+  check("📚 and today's goal in minutes", ev("Math.round(todayTarget()*60)") > 0);
+  ev("resetTimer(true);");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

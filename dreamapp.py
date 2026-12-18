@@ -2393,7 +2393,7 @@ function distracted(){T.distractions=(T.distractions||0)+1;tsave();const d=$('#d
   c.classList.remove('show');void c.offsetWidth;c.classList.add('show');clearTimeout(STATE.qT);STATE.qT=setTimeout(()=>c.classList.remove('show'),6000);
   if(document.hidden){if(STATE.nativeToasts)api('/api/notify',{title:'💥 Back to it',body:q,page:'focus'}).catch(()=>{});
     else if('Notification' in window&&Notification.permission==='granted'){try{new Notification('💥 Back to it',{body:q,tag:'dr-quote'});}catch(e){}}}}
-async function recordSession(minutes,mode){
+async function recordSession(minutes,mode){STATE.todayAt=0;
   minutes=Math.round(minutes);if(minutes<1)return;
   try{await api('/api/sessions',{action:'add',date:T.startDate||ld(new Date()),start:T.startClock||hhmm(new Date()),minutes,label:T.label||'',distractions:T.distractions||0,note:T.note||'',mode});}
   catch(e){toast('Could not save session: '+e.message,'err');}
@@ -2468,11 +2468,16 @@ function timerAction(a){const sw=T.mode==='stopwatch';
   if(['start','go','skip','resume'].includes(a))clearPhaseAlerts();
   refreshFocusViews();updFloat(true);updPip(true);}
 let _pushBusy=false;
+/* 📚 today's focused minutes = saved sessions + the one running now (for the bubble's "today / goal" line) */
+function todayMin(){const now=Date.now();if(now-(STATE.todayAt||0)>60000){STATE.todayAt=now;const d=ld(new Date());
+    api('/api/sessions?from='+d+'&to='+d).then(ss=>{STATE.todaySaved=ss.reduce((a,x)=>a+x.minutes,0);}).catch(()=>{});}
+  let live=0;if(T.mode==='timer'&&T.phase==='work'&&!T.waiting&&timerActive())live=Math.max(0,phaseLen()-remaining())/60;else if(T.mode==='stopwatch'&&swActive())live=swElapsed()/60;
+  return Math.round((STATE.todaySaved||0)+live);}
 async function pushTimerState(){
   if(_pushBusy||!S)return;_pushBusy=true;
   const act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const st={mode:T.mode,phase:T.phase,running:!!T.running,waiting:!!T.waiting,active:act,label:T.label||'',session:T.session,sessions:C().sessions,
-    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work,key:(T.startDate||'')+' '+(T.startClock||'')+'/'+(T.ext||0),alert:T.alertAt||0};
+    endAt:T.endAt||0,left:T.left||0,total:timerActive()?phaseLen():C().work*60,swStart:T.swStart||0,swAcc:T.swAcc||0,display:displayTime(),work,today_min:todayMin(),goal_min:Math.round(todayTarget()*60),key:(T.startDate||'')+' '+(T.startClock||'')+'/'+(T.ext||0),alert:T.alertAt||0};
   try{const r=await fetch('/api/timerstate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:st})});
     if(r.ok){const j=await r.json();(j.cmds||[]).forEach(timerAction);}}catch(e){}
   _pushBusy=false;}

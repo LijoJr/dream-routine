@@ -66,7 +66,7 @@ TOKEN_FILE = os.path.join(APP_DIR, "config", "widget.token")
 POS_FILE = os.path.join(APP_DIR, "config", "widget.pos")
 W, H = 84, 100                # icon window (matches frames.bin)
 KEY = "#010203"               # transparent colour for card/menu corners
-CARD_W, CARD_H = 380, 178
+CARD_W, CARD_H = 380, 206
 C = {"bg": "#1b1a33", "head": "#24224a", "line": "#3b3866", "fg": "#ffffff", "mut": "#a9a6cf", "dim": "#7d7aa6",
      "acc": "#0a84ff", "acc_h": "#3d9bff", "ghost": "#33315c", "ghost_h": "#45427c", "track": "#302e55", "shadow": "#0c0b19"}
 # button styles: (gradient top, gradient bottom, border, text) — normal and hover
@@ -745,6 +745,17 @@ class Bubble:
             x += bw + 8
         if not btns:
             cv.create_text(16, y + 14, text="Open Dream Routine to start a session", anchor="w", fill=C["mut"], font=self.f_small)
+        # 📚 today's study vs the day's goal
+        tm, gm = s.get("today_min"), s.get("goal_min")
+        if self.ok and tm is not None and gm:
+            done = tm >= gm
+            label = f"📚 Today {tm // 60}h {tm % 60:02d}m / {gm / 60:g}h goal" + ("  ✅" if done else "")
+            cv.create_text(16, 182, text=label, anchor="w", fill=DOT["break"] if done else C["mut"], font=self.f_small)
+            bx0 = 16 + self.f_small.measure(label) + 12
+            rounded(cv, bx0, 179, Wd - 20, 185, 3, fill=C["track"], outline="")
+            frac = min(1.0, tm / gm)
+            if frac > 0:
+                rounded(cv, bx0, 179, max(bx0 + 6, bx0 + (Wd - 20 - bx0) * frac), 185, 3, fill=DOT["break"] if done else "#7d7bff", outline="")
         self.hits = hits
         if gen is not None:
             self.root.after(250, lambda: self.draw_card(gen=gen))

@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-16 01:10 · Linux · Python 3.10.12 · quick
+Run: 2026-12-18 20:18 · Linux · Python 3.10.12 · quick
 
-**267/267 passed**
+**269/269 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 50.1 ms each |
-| timer push round-trip (app → server) | 2.5 ms avg |
-| bubble button render (cached after first) | 184 ms |
-| load /api/sync | 526 req/s · p50 28.4 ms · p95 75.3 · p99 197.3 · errors 0 |
-| single client /api/sync | p50 1.8 ms · p95 2.9 ms |
-| load heavy pages | 146 req/s · p50 57.5 ms · p95 156.7 · errors 0 |
-| page load | 198 KB in 2.8 ms |
-| stress burst (150 parallel) | 1000 req · 261 req/s · p99 1730 ms · max 2506 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3189 requests · errors 0 · memory 38→38 MB |
+| ES256 verify (pure Python) | 27.9 ms each |
+| timer push round-trip (app → server) | 2.3 ms avg |
+| bubble button render (cached after first) | 206 ms |
+| load /api/sync | 453 req/s · p50 28.8 ms · p95 160.2 · p99 225.9 · errors 0 |
+| single client /api/sync | p50 1.9 ms · p95 3.0 ms |
+| load heavy pages | 150 req/s · p50 50.6 ms · p95 139.5 · errors 0 |
+| page load | 199 KB in 6.3 ms |
+| stress burst (150 parallel) | 1000 req · 272 req/s · p99 1726 ms · max 2480 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3210 requests · errors 0 · memory 34→34 MB |
 
 ## 1 · Unit
 
@@ -293,6 +293,8 @@ Run: 2026-12-16 01:10 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 🧹 sidebar no longer has the theme switch or the restart button (both in Settings)
 - ✅ 🖥️ 💬 hover shows a readable tooltip (our own box, native black box suppressed)
 - ✅ 🖥️ 🔘 quiz timer is an ON/OFF switch (role=switch) with a state label
+- ✅ 🖥️ 📚 bubble gets today's study = saved sessions + the running one (50 + 10 min)
+- ✅ 🖥️ 📚 and today's goal in minutes
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher
