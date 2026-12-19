@@ -49,7 +49,7 @@ DEFAULT_SETTINGS = {
     "milestones": [
         {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
     ],
-    "app": {"start_with_windows": True, "bubble_autostart": True, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
+    "app": {"start_with_windows": True, "bubble_autostart": True, "mini_timer": False, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
     "reminders": [
         {"label": "Log your day", "time": "21:20", "days": "daily"},
         {"label": "Sunday weekly review", "time": "18:00", "days": "sun"},
@@ -695,7 +695,8 @@ def clean_settings(b):
     a, d = b.get("app") if isinstance(b.get("app"), dict) else {}, DEFAULT_SETTINGS["app"]
     marks = sorted({int(x) for x in a.get("alerts_focus", d["alerts_focus"]) if str(x).isdigit() and 1 <= int(x) <= 30}, reverse=True)[:5]
     s["app"] = {"start_with_windows": bool(a.get("start_with_windows", d["start_with_windows"])),
-                "bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])), "alerts_focus": marks,
+                "bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])),
+                "mini_timer": bool(a.get("mini_timer", d["mini_timer"])), "alerts_focus": marks,
                 "alert_break": bool(a.get("alert_break", d["alert_break"])), "alert_sound": bool(a.get("alert_sound", d["alert_sound"]))}
     s["milestones"] = []
     for m in b.get("milestones", [])[:12]:
@@ -2558,7 +2559,7 @@ function updFloat(force){
     f.addEventListener('pointermove',e=>{if(!drag)return;if(!drag.moved&&Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)<5)return;if(!drag.moved){try{f.setPointerCapture(drag.pid);}catch(_){}}drag.moved=true;f.classList.add('dragging');place(e.clientX-drag.dx,e.clientY-drag.dy);});
     f.addEventListener('pointerup',()=>{if(!drag)return;if(drag.moved){const r=f.getBoundingClientRect();try{localStorage.setItem('dr_float',JSON.stringify({x:r.left,y:r.top}));}catch(e){}f._justDragged=true;setTimeout(()=>{f._justDragged=false;},50);}drag=null;f.classList.remove('dragging');});
     window.addEventListener('resize',()=>{if(f.style.left){const r=f.getBoundingClientRect();place(r.left,r.top);}});}
-  if(STATE.view==='focus'||STATE.bubbleOn){f.hidden=true;_floatKey='';return;}  /* desktop bubble on = it replaces the in-app floater */
+  if(STATE.view==='focus'||STATE.bubbleOn||!(S.app||{}).mini_timer){f.hidden=true;_floatKey='';return;}  /* off by default (Dec 19, his ask): the desktop bubble + Focus page are enough */  /* desktop bubble on = it replaces the in-app floater */
   f.hidden=false;
   const sw=T.mode==='stopwatch',act=timerActive()||swActive(),work=T.mode==='timer'&&T.phase==='work';
   const last5=work&&!T.waiting&&remaining()<=300;
@@ -3064,6 +3065,7 @@ async function vSettings(m){
       <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
        <label class="swrow"><input type="checkbox" role="switch" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
        <label class="swrow"><input type="checkbox" role="switch" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-mini" ${(s.app||{}).mini_timer?'checked':''}><span>⏱️ Floating mini timer inside the app (on pages other than Focus, when the desktop bubble is off)</span></label>
        <div class="lbl" style="margin:10px 0 6px">⏰ Countdown alerts in a focus session (minutes left)</div>
        <div class="row" style="margin:0;gap:8px">${[30,20,15,10,5,3,2,1].map(n=>`<label class="chipck"><input type="checkbox" data-al="${n}" ${((s.app||{}).alerts_focus||[10,5,1]).includes(n)?'checked':''}><span>${n} min</span></label>`).join('')}</div>
        <label class="swrow"><input type="checkbox" role="switch" id="s-albr" ${(s.app||{}).alert_break!==false?'checked':''}><span>☕ Alert 1 minute before a break ends</span></label>
@@ -3098,7 +3100,7 @@ async function vSettings(m){
     $('#s-perm').onclick=async()=>{if(!('Notification' in window))return toast('Notifications not supported here','err');const p=await Notification.requestPermission();toast(p==='granted'?'✓ Desktop notifications enabled':'Notifications blocked — allow them in the browser settings',p==='granted'?'':'err');};
     const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
       s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
-      s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
+      s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,mini_timer:$('#s-mini').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
       s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value}));
       s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
     $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};

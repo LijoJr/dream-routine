@@ -225,6 +225,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("📚 bubble gets today's study = saved sessions + the running one (50 + 10 min)", ev("todayMin()") === 60, ev("todayMin()"));
   check("📚 and today's goal in minutes", ev("Math.round(todayTarget()*60)") > 0);
   ev("resetTimer(true);");
+  // 18. ⏱️ in-app mini timer is off by default
+  ev("STATE.bubbleOn=false;resetTimer(true);beginWork(false);tsave();go('cards')"); await sleep(900); ev("updFloat(true)");
+  check("⏱️ no floating mini timer over pages by default", !w.document.getElementById("tfloat") || w.document.getElementById("tfloat").hidden);
+  ev("S.app.mini_timer=true;updFloat(true)");
+  check("⏱️ it comes back when switched on in Settings", w.document.getElementById("tfloat") && !w.document.getElementById("tfloat").hidden);
+  ev("S.app.mini_timer=false;updFloat(true);resetTimer(true);");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

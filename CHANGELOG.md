@@ -42,6 +42,10 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v5.1.1 — 2026-12-19
+- change (his ask): the floating mini timer inside the app (the pill over other pages) is OFF by default — the desktop bubble and the Focus page cover it. Settings → App & bubble → "⏱️ Floating mini timer inside the app" turns it back on
+- test: 271 checks
+
 ## v5.1.0 — 2026-12-18
 - feat: 📚 the bubble card shows today's study vs the day's goal — "📚 Today 1h 05m / 1.5h goal" with a small progress bar (purple, turns green ✅ when the goal is reached). Counts saved sessions + the session running right now; goal = Settings → Study targets for today (weekday / Sat / Sun)
 - test: 269 checks
