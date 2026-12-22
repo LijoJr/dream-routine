@@ -368,6 +368,50 @@ def md_files(folder):
     return [f"{folder}/{f}" for f in sorted(os.listdir(d)) if f.endswith(".md") and not f.startswith("_")]
 
 
+# ---------------- diagrams (notes/diagrams/<deck>/: pictures + index.md with captions) ----------------
+DIAG = "notes/diagrams"
+DIAG_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def diagram_file(deck, name):
+    """Full path of one picture, or None. Only plain names directly inside notes/diagrams/<deck>/."""
+    if not deck or not name or any(x in (".", "..") or re.search(r"[\\/:]", x) for x in (deck, name)):
+        return None
+    if os.path.splitext(name)[1].lower() not in DIAG_TYPES:
+        return None
+    try:
+        full = safe(f"{DIAG}/{deck}/{name}")
+    except ValueError:
+        return None
+    return full if os.path.isfile(full) else None
+
+
+def list_diagrams():
+    root, out = os.path.join(ROOT, DIAG), []
+    for deck in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        d = os.path.join(root, deck)
+        if not os.path.isdir(d) or deck.startswith((".", "_")):
+            continue
+        items, topic, cur = [], "General", None
+        for ln in read(f"{DIAG}/{deck}/index.md").splitlines():
+            if ln.startswith("## "):
+                topic, cur = ln[3:].strip(), None
+            elif ln.startswith("### "):
+                parts = [x.strip() for x in ln[4:].split("|")] + ["", ""]
+                cur = {"topic": topic, "title": parts[0], "file": parts[1], "source": parts[2], "caption": ""}
+                if diagram_file(deck, cur["file"]):
+                    items.append(cur)
+            elif cur and ln.strip():
+                cur["caption"] = (cur["caption"] + " " + ln.strip()).strip()
+        known = {i["file"] for i in items}
+        for f in sorted(os.listdir(d)):  # dropped in by hand: still shown, just without a caption
+            if f not in known and diagram_file(deck, f):
+                items.append({"topic": "Not sorted yet", "title": os.path.splitext(f)[0], "file": f, "source": "", "caption": ""})
+        if items:
+            out.append({"deck": deck, "items": items})
+    return out
+
+
 # ---------------- auth ----------------
 AUTH_REL = A("config/auth.json")
 SESSIONS = {}
@@ -1063,7 +1107,7 @@ def scan_labs():
 
 # ---------------- HTTP ----------------
 class Handler(http.server.BaseHTTPRequestHandler):
-    def _send(self, code, body, ctype="text/plain; charset=utf-8", cookie=None):
+    def _send(self, code, body, ctype="text/plain; charset=utf-8", cookie=None, csp=None):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1071,6 +1115,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if csp:
+            self.send_header("Content-Security-Policy", csp)
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -1133,6 +1179,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(404, "no such sound")
                 with open(full, "rb") as f:
                     return self._send(200, f.read(), types[ext])
+            if p.startswith("/diagram/"):  # 🖼️ pictures in notes/diagrams/<deck>/
+                if not self._user():
+                    return self._send(401, "sign in required")
+                parts = [urllib.parse.unquote(x) for x in p[len("/diagram/"):].split("/")]
+                full = diagram_file(*parts) if len(parts) == 2 else None
+                if not full:
+                    return self._send(404, "no such diagram")
+                with open(full, "rb") as f:  # sandbox: an SVG opened on its own can never run a script
+                    return self._send(200, f.read(), DIAG_TYPES[os.path.splitext(full)[1].lower()],
+                                      csp="default-src 'none'; style-src 'unsafe-inline'; sandbox")
             m_ic = re.match(r"^/icon(?:-(\d+))?\.png$", p)
             if m_ic or p == "/favicon.ico":
                 size = m_ic.group(1) if m_ic and m_ic.group(1) else "256"
@@ -1212,6 +1268,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(scan_labs())
             if p == "/api/doubts":
                 return self._json(list_doubts())
+            if p == "/api/diagrams":
+                return self._json(list_diagrams())
             if p == "/api/sounds":
                 d = os.path.join(APP_DIR, "sounds")
                 os.makedirs(d, exist_ok=True)
@@ -1630,6 +1688,10 @@ details.sec:hover{transform:translateX(4px)}details.sec[open]:hover{transform:no
 .nav:hover:not(.on){transform:translateX(5px)}
 .srow:hover{background:var(--hl);transform:translateX(4px)}
 .stat .sq,.stat .ringwrap,.stat .bigemo{transition:transform .25s}.glass.card:hover .sq,.glass.card:hover .ringwrap,.glass.card:hover .bigemo{transform:scale(1.08) rotate(-3deg)}
+.dgh{margin:18px 0 8px}.dggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+button.dgc{display:flex;flex-direction:column;gap:8px;text-align:left;padding:10px;margin:0;color:var(--text);white-space:normal;font-weight:400;align-items:stretch}.dgc img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#fff;border-radius:8px}
+.dgbox{position:fixed;inset:0;z-index:900;background:rgba(10,12,18,.94);display:flex;flex-direction:column;gap:10px;padding:14px;color:#fff;outline:none}.dgtop{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dgtop b{font-size:17px;margin-right:auto}.dgtop .ghost,.dgcap .ghost{color:#fff;background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.25)}
+.dgimg{flex:1;min-height:0;overflow:auto;display:flex}.dgimg img{margin:auto;max-width:100%;max-height:100%;background:#fff;border-radius:10px}.dgimg:not(.big) img{width:100%;height:100%;object-fit:contain;background:transparent}.dgimg.big img{max-width:none;max-height:none;width:1900px}.dgcap{font-size:15px;line-height:1.5;max-width:1000px;margin:0 auto}.dgcap span{opacity:.6}
 @media (prefers-reduced-motion:reduce){.glass.card,.hero,details.sec,.mcard,.chip,.nav,.srow{transition:none!important;transform:none!important}}
 .agenda{margin-bottom:14px}.agrow{border-top:1px solid var(--line);padding:2px 0}.agrow:first-of-type{border-top:0}
 .agrow>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:44px 210px 1fr;gap:12px;align-items:center;padding:10px 6px;border-radius:10px}
@@ -1791,7 +1853,7 @@ const mdi=t=>window.marked?marked.parseInline(t||''):esc(t);
 let S=null;
 const STATE={view:'today',editing:false,fp:null,lastSync:0,blocks:[],fired:{},loops:[]};
 /* 📌 remember where I was (his ask, Dec 15): last page, quiz course + status filter, flashcard deck/mode/position, mind map, note */
-const UI_KEYS=['view','qc','qf','cards','mind','note','mtab','dc','df','qtimer','noise','stations'];
+const UI_KEYS=['dgdeck','dgtopic','view','qc','qf','cards','mind','note','mtab','dc','df','qtimer','noise','stations'];
 try{const u=JSON.parse(localStorage.getItem('dr_ui')||'{}');UI_KEYS.forEach(k=>{if(u[k]!=null)STATE[k]=u[k];});}catch(e){}
 function uiSave(){try{const u={};UI_KEYS.forEach(k=>{if(STATE[k]!=null)u[k]=STATE[k];});localStorage.setItem('dr_ui',JSON.stringify(u));}catch(e){}}
 /* 🏷️ hover info for course codes anywhere in the app (chips, decks, labels, mind maps) */
@@ -1855,11 +1917,12 @@ const ICONS={
  repeat:'<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
  ruler:'<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
  flame:'<path d="M12 22c4 0 7-3 7-7 0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8 0 4 3 7 7 7z"/>',
+ image:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5.5-5.5 3.5 3.5 3-3 4.5 4.5"/>',
  mind:'<circle cx="12" cy="12" r="2.6"/><circle cx="4.5" cy="6" r="1.8"/><circle cx="19.5" cy="6" r="1.8"/><circle cx="4.5" cy="18" r="1.8"/><circle cx="19.5" cy="18" r="1.8"/><path d="M6 7l4 3.5M18 7l-4 3.5M6 17l4-3.5M18 17l-4-3.5"/>',
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'};
 function ic(name,color,size){size=size||22;const g=Math.round(size*.64);
   return `<span class="sq" style="background:${color};width:${size}px;height:${size}px;border-radius:${Math.round(size*.26)}px"><svg viewBox="0 0 24 24" width="${g}" height="${g}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]||''}</svg></span>`;}
-const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes & doubts','#ff453a',1],['notes','notes','Notes','#ff9500',1],['mindmap','mind','Mind map','#ff2d55',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
+const NAV=[['today','home','Today','#0a84ff',0],['focus','timer','Focus','#ff9f0a',0],['stats','chart','Statistics','#30d158',0],['cards','cards','Flashcards','#5e5ce6',1],['quiz','quiz','Quiz','#bf5af2',1],['labs','labs','Labs','#32ade6',1],['mistakes','target','Mistakes & doubts','#ff453a',1],['notes','notes','Notes','#ff9500',1],['mindmap','mind','Mind map','#ff2d55',1],['diagrams','image','Diagrams','#00c7be',1],['doc:03-Daily-Routine.md','cal','Routine','#ff375f',2],['doc:04-90-Day-Plan.md','compass','Plan','#64d2ff',2],['doc:05-Money-Plan.md','money','Money','#34c759',2],['doc:07-Study-Protocol.md','book','Study protocol','#ac8e68',2],['settings','gear','Settings','#8e8e93',3]];
 
 async function api(p,body){
   const r=await fetch(p,body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -1906,7 +1969,7 @@ try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
 
 /* ---------- 🚩 report a problem on the current page / item (quiz question, flashcard, note, mind map, plan…) ---------- */
-const VIEW_NAMES={today:'Today',focus:'Focus',stats:'Statistics',cards:'Flashcards',quiz:'Quiz',labs:'Labs',mistakes:'Mistakes',notes:'Notes',mindmap:'Mind map',settings:'Settings'};
+const VIEW_NAMES={today:'Today',focus:'Focus',stats:'Statistics',cards:'Flashcards',quiz:'Quiz',labs:'Labs',mistakes:'Mistakes',notes:'Notes',mindmap:'Mind map',diagrams:'Diagrams',settings:'Settings'};
 async function openReport(){
   const ctx=STATE.reportCtx||{module:VIEW_NAMES[STATE.view]||STATE.view||'app',ref:'',text:''};
   let list=[];try{list=await api('/api/reports');}catch(e){}
@@ -2093,7 +2156,7 @@ async function go(k,silent){
   if(!silent){STATE.view=k;uiSave();STATE.editing=false;document.onkeydown=globalKeys;nav();m.innerHTML='<div class="skeleton"></div>';}
   try{
     if(k==='today')await vToday(m);else if(k==='cards')await vCards(m);else if(k==='quiz')await vQuiz(m);
-    else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);else if(k==='mindmap')await vMind(m);
+    else if(k==='labs')await vLabs(m);else if(k==='mistakes')await vMistakes(m);else if(k==='mindmap')await vMind(m);else if(k==='diagrams')await vDiagrams(m);
     else if(k==='focus')await vFocus(m);else if(k==='stats')await vStats(m);else if(k==='notes')await vNotes(m);else if(k==='settings')await vSettings(m);else if(k.startsWith('doc:'))await vDoc(m,k.slice(4));
     if(silent)m.scrollTop=top;
   }catch(e){if(e.message!=='signed out')m.innerHTML='<div class="glass card">Error: '+esc(e.message)+'</div>';}
@@ -2194,6 +2257,37 @@ async function vMind(m){
     mv.querySelector('[data-mx="open"]').onclick=()=>{all(tree,n=>{n.open=true;});z=null;draw();};
     mv.querySelector('[data-mx="close"]').onclick=()=>{all(tree,n=>{n.open=false;});tree.open=true;z=null;draw();};}
   richDoc($('#rd'),t,STATE.mind,'Mind map');}
+/* ---------- 🖼️ Diagrams (Dec 22, his ask): notes/diagrams/<deck>/ pictures by topic; 🙈 recall mode hides captions ---------- */
+async function vDiagrams(m){
+  const decks=await api('/api/diagrams');
+  if(!decks.length){m.innerHTML='<div class="view"><h1 class="page">Diagrams</h1><div class="glass card lbl">Put pictures (png, jpg, webp, svg) in <b>notes/diagrams/&lt;course&gt;/</b>, for example notes/diagrams/my-course/. Add an index.md there for topics and captions: <b>## Topic</b>, then <b>### Title | file.png | source</b>, then the caption.</div></div>';return;}
+  const D=decks.find(d=>d.deck===STATE.dgdeck)||decks[0];STATE.dgdeck=D.deck;
+  const topics=[...new Set(D.items.map(i=>i.topic))];if(!topics.includes(STATE.dgtopic))STATE.dgtopic='';
+  const src=i=>'/diagram/'+encodeURIComponent(D.deck)+'/'+encodeURIComponent(i.file);
+  const count=t=>D.items.filter(i=>i.topic===t).length;
+  m.innerHTML=`<div class="view"><h1 class="page">Diagrams</h1><div class="sub">🖼️ Tap a picture to open it full size. 🙈 Recall mode hides the captions: explain the flow out loud first, then check.</div>
+    ${decks.length>1?`<div class="row">${decks.map(d=>`<button class="chip ${d===D?'on':''}" data-dd="${esc(d.deck)}">🖼️ ${esc(d.deck.toUpperCase())} (${d.items.length})</button>`).join('')}</div>`:''}
+    <div class="row"><button class="chip ${STATE.dgtopic?'':'on'}" data-dt="">All (${D.items.length})</button>${topics.map(t=>`<button class="chip ${t===STATE.dgtopic?'on':''}" data-dt="${esc(t)}">${esc(t)} (${count(t)})</button>`).join('')}</div>
+    <div class="row"><input id="dgq" placeholder="🔎 Search: ruleset, proxy, hub…" style="flex:1;min-width:200px"><button class="ghost" id="dgr">${STATE.dgrecall?'👁 Show captions':'🙈 Recall mode'}</button></div><div id="dgl"></div></div>`;
+  const draw=()=>{const q=$('#dgq').value.trim().toLowerCase();
+    const list=D.items.filter(i=>(!STATE.dgtopic||i.topic===STATE.dgtopic)&&(!q||(i.title+' '+i.topic+' '+i.caption).toLowerCase().includes(q)));
+    $('#dgl').innerHTML=topics.filter(t=>list.some(i=>i.topic===t)).map(t=>`<h3 class="dgh">${esc(t)}</h3><div class="dggrid">${list.filter(i=>i.topic===t).map(i=>`<button class="glass card dgc" data-di="${list.indexOf(i)}"><img loading="lazy" src="${src(i)}" alt="${esc(i.title)}"><b>${esc(i.title)}</b>${STATE.dgrecall?'':`<span class="lbl small">${esc(i.caption)}</span>`}</button>`).join('')}</div>`).join('')||'<div class="glass card lbl">No diagram matches.</div>';
+    $('#dgl').querySelectorAll('[data-di]').forEach(b=>b.onclick=()=>openDiagram(list,+b.dataset.di,src));};
+  draw();const q=$('#dgq');q.oninput=draw;q.onfocus=()=>{STATE.editing=true;};q.onblur=()=>{STATE.editing=false;};
+  m.querySelectorAll('[data-dd]').forEach(b=>b.onclick=()=>{STATE.dgdeck=b.dataset.dd;STATE.dgtopic='';uiSave();vDiagrams(m);});
+  m.querySelectorAll('[data-dt]').forEach(b=>b.onclick=()=>{STATE.dgtopic=b.dataset.dt;uiSave();vDiagrams(m);});
+  $('#dgr').onclick=()=>{STATE.dgrecall=!STATE.dgrecall;vDiagrams(m);};}
+function openDiagram(list,i,src){
+  const o=document.createElement('div');o.className='dgbox';o.tabIndex=-1;document.body.appendChild(o);STATE.editing=true;const was=STATE.reportCtx;let big=false,show=!STATE.dgrecall;
+  const close=()=>{o.remove();STATE.editing=false;STATE.reportCtx=was;document.removeEventListener('keydown',keys,true);};
+  const move=n=>{i=(i+n+list.length)%list.length;big=false;show=!STATE.dgrecall;draw();};
+  const keys=e=>{if($('#drpop')&&!$('#drpop').hidden)return;const f={Escape:close,ArrowRight:()=>move(1),ArrowLeft:()=>move(-1)}[e.key];if(f){e.preventDefault();e.stopPropagation();f();}};
+  const draw=()=>{const d=list[i];STATE.reportCtx={module:'Diagrams',ref:d.file,text:d.title+': '+d.caption};
+    o.innerHTML=`<div class="dgtop"><b>${esc(d.title)}</b><span>${i+1} / ${list.length}</span><button class="ghost" data-a="prev">‹ Prev</button><button class="ghost" data-a="next">Next ›</button><button class="ghost" data-a="zoom">${big?'🔄 Fit':'🔍 Zoom'}</button><button class="ghost" data-a="rep">🚩 Report</button><button data-a="x">✕ Close</button></div>
+      <div class="dgimg ${big?'big':''}"><img src="${src(d)}" alt="${esc(d.title)}"></div><div class="dgcap">${show?esc(d.caption)+(d.source?` <span>· ${esc(d.source)}</span>`:''):'<button class="ghost" data-a="show">👁 Show the explanation</button>'}</div>`;
+    const on={prev:()=>move(-1),next:()=>move(1),zoom:()=>{big=!big;draw();},rep:()=>{const c=STATE.reportCtx;close();STATE.reportCtx=c;openReport();},x:close,show:()=>{show=true;draw();}};
+    o.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>on[b.dataset.a]());};
+  o.onclick=e=>{if(e.target===o)close();};document.addEventListener('keydown',keys,true);draw();o.focus();}
 /* parse the first "## …map…" section's nested "- " list into a tree */
 function mindTree(md){
   const lines=md.split('\n');let i=lines.findIndex(l=>/^##\s/.test(l)&&/map/i.test(l));if(i<0)return null;

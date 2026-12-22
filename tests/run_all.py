@@ -368,6 +368,20 @@ def api(S):
     dl2 = json.loads(ADMIN.get("/api/doubts")[1])
     check(S, "❓ the new doubt is listed as waiting (not answered)", len(dl2) == 2 and not dl2[1]["answered"])
     check(S, "❓ can't add doubts outside notes/", ADMIN.post("/api/doubts", {"note": "notes/../CLAUDE.md", "q": "hack hack"})[0] == 400)
+    # 🖼️ diagrams
+    dd = os.path.join(ROOT, "notes", "diagrams", "demo")
+    os.makedirs(dd, exist_ok=True)
+    open(os.path.join(dd, "flow.svg"), "w").write("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    open(os.path.join(dd, "loose.png"), "wb").write(b"\x89PNGfake")
+    open(os.path.join(dd, "index.md"), "w").write("# d\n## DNS\n### Flow | flow.svg | me\nline one\nline two\n### Gone | missing.png\n")
+    dgs = json.loads(ADMIN.get("/api/diagrams")[1])
+    check(S, "🖼️ diagrams: topic, caption, unlisted picture kept, missing file skipped",
+          [(i["topic"], i["file"], i["caption"]) for i in dgs[0]["items"]] == [("DNS", "flow.svg", "line one line two"), ("Not sorted yet", "loose.png", "")], str(dgs))
+    st, body, hd = ADMIN.get("/diagram/demo/flow.svg")
+    check(S, "🖼️ picture served", st == 200 and b"<svg" in body)
+    check(S, "🖼️ needs sign-in", anon.get("/diagram/demo/flow.svg")[0] == 401 and anon.get("/api/diagrams")[0] == 401)
+    check(S, "🖼️ can't leave the diagrams folder or fetch other types", all(ADMIN.get("/diagram/" + x)[0] == 404 for x in
+          ("demo/index.md", "demo/..%2F..%2Ftest.md", "..%2F../SECRET.md", "demo/..%5C..%5Cx.png", "demo", "demo/a/b.png")))
     # 🎧 sounds folder
     os.makedirs(os.path.join(TAPP, "sounds"), exist_ok=True)
     open(os.path.join(TAPP, "sounds", "rain-birds.mp3"), "wb").write(b"ID3fake")
