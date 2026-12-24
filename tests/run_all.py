@@ -95,6 +95,101 @@ class Client:
 SERVER = None
 
 
+# a stand-in for the Claude Code CLI: speaks its stream-json format, never touches the network or your account
+FAKE = os.path.join(TMP, "fake_claude.py")
+with open(FAKE, "w", encoding="utf-8") as f:
+    f.write(r"""
+import json, os, sys, time
+msg = sys.stdin.buffer.read().decode("utf-8"); a = sys.argv[1:]
+out = lambda o: (sys.stdout.write(json.dumps(o) + "\n"), sys.stdout.flush())
+sid = a[a.index("--resume") + 1] if "--resume" in a else "11111111-2222-3333-4444-555555555555"
+out({"type": "system", "subtype": "init", "session_id": sid})
+text = lambda t: out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}})
+def edit(rel, data, tell=True):
+    if tell: out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": os.path.join(os.getcwd(), rel)}}]}})
+    with open(rel, "w", encoding="utf-8", newline="") as f: f.write(data)
+if "SLEEP" in msg:
+    text("working"); time.sleep(60)
+if "LOGIN" in msg:
+    out({"type": "result", "subtype": "success", "is_error": True, "result": "Not logged in \u00b7 Please run /login"}); sys.exit(1)
+if "XSS" in msg: text("**bold** <img src=x onerror=window.__pwn=1><script>window.__pwn=1</script> [ok](https://learn.microsoft.com) [bad](javascript:window.__pwn=1)")
+elif "FIXNOTE" in msg: edit("notes/test.md", "# fixed by bot\n"); edit("notes/other.md", "# you typed this meanwhile\n", tell=False); text("Fixed the note.")
+elif "BREAKAPP" in msg:
+    p = "Dream App/dreamapp.py"; edit(p, open(p, encoding="utf-8").read() + "\ndef broken(:\n"); text("Done!")
+else: text("Echo: " + msg + " | " + ("fix" if "Edit" in " ".join(a) else "ask") + " | on-cmdline=" + str("hello" in " ".join(a)))
+out({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": sid})
+""")
+if os.name == "nt":
+    FAKE_CLI = os.path.join(TMP, "claude.cmd")
+    open(FAKE_CLI, "w").write(f'@"{sys.executable}" "{FAKE}" %*\r\n')
+else:
+    FAKE_CLI = os.path.join(TMP, "claude")
+    open(FAKE_CLI, "w").write(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
+    os.chmod(FAKE_CLI, 0o755)
+os.environ["DREAM_CLAUDE"] = FAKE_CLI
+
+
+def bot(S):
+    """🤖 in-app assistant (bot.py) against the stand-in CLI."""
+    def send(msg, mode="ask", wait=True, **kw):
+        st, body, _ = ADMIN.post("/api/bot/send", {"message": msg, "mode": mode, **kw})
+        if st != 200:
+            return st, body.decode()
+        jid = json.loads(body)["id"]
+        for _ in range(100 if wait else 0):
+            r = json.loads(ADMIN.post("/api/bot/poll", {"id": jid})[1])
+            if r["done"]:
+                return 200, r
+            time.sleep(0.1)
+        return 200, jid
+    for ep in ("send", "poll", "stop", "undo", "status"):
+        check(S, f"🤖 /api/bot/{ep} needs sign-in", Client().post(f"/api/bot/{ep}", {"message": "x"})[0] == 401)
+    check(S, "🤖 another website can't use it (bad Origin)", ADMIN.post("/api/bot/send", {"message": "x"}, headers={"Origin": "http://evil.com"})[0] == 403)
+    st, r = send('hello "quoted" & | > %PATH% ₹', context="Page: Quiz.")
+    check(S, "🤖 a question is answered; odd characters survive; message never on the command line", st == 200 and 'hello "quoted" & | > %PATH% ₹' in r["text"]
+          and "Page: Quiz." in r["text"] and "| ask | on-cmdline=False" in r["text"], str(r)[:300])
+    st, r2 = send("again", session=r["session"])
+    check(S, "🤖 the chat continues (session resumed)", r2["session"] == r["session"])
+    check(S, "🤖 bad session / mode / empty message refused", send("x", session="--dangerously-skip-permissions")[0] == 400 and send("x", mode="root")[0] == 400 and send("  ")[0] == 400)
+    st, r = send("LOGIN")
+    check(S, "🤖 not signed in → says exactly what to do", "/login" in r["error"] and "terminal" in r["error"], str(r)[:200])
+    st, jid = send("SLEEP", wait=False)
+    check(S, "🤖 one answer at a time", send("second")[0] == 400)
+    time.sleep(0.6)
+    ADMIN.post("/api/bot/stop", {})
+    t = time.time()
+    while not json.loads(ADMIN.post("/api/bot/poll", {"id": jid})[1])["done"] and time.time() - t < 10:
+        time.sleep(0.1)
+    check(S, "🤖 Stop ends it within seconds", time.time() - t < 5)
+    M.write("notes/test.md", "# before\n")
+    M.write("notes/other.md", "# other\n")
+    st, r = send("FIXNOTE", "fix")
+    check(S, "🤖 Fix edits a note and lists only what it changed", r["changed"] == ["notes/test.md"] and M.read("notes/test.md") == "# fixed by bot\n", str(r)[:300])
+    check(S, "🤖 Undo puts the note back and keeps what you typed meanwhile", ADMIN.post("/api/bot/undo", {})[0] == 200 and M.read("notes/test.md") == "# before\n"
+          and "you typed" in M.read("notes/other.md"))
+    check(S, "🤖 nothing left to undo → clear message", ADMIN.post("/api/bot/undo", {})[0] == 400)
+    send("FIXNOTE", "fix")
+    M.write("notes/test.md", "# newer work\n")
+    check(S, "🤖 Undo refuses to overwrite newer work", ADMIN.post("/api/bot/undo", {})[0] == 400 and M.read("notes/test.md") == "# newer work\n")
+    code = open(os.path.join(TAPP, "dreamapp.py"), "rb").read()
+    st, r = send("BREAKAPP", "fix")
+    check(S, "🤖 a fix that breaks the app's code is put back automatically", open(os.path.join(TAPP, "dreamapp.py"), "rb").read() == code and not r["changed"] and "put everything back" in r["note"], str(r)[:300])
+    B = M.botmod.Bot(ROOT, TAPP)
+    args = B._args("claude", "ask", "default", "")
+    check(S, "🤖 Ask mode has no edit or shell tool; permissions are never skipped", not any(w in args[args.index("--tools") + 1] for w in ("Edit", "Write", "Bash"))
+          and not any("skip-permissions" in x or "bypass" in x for x in args) and "dontAsk" in args)
+    B._args("claude", "fix", "default", "")
+    perms = json.load(open(os.path.join(TAPP, "data", "bot", "fix-settings.json"), encoding="utf-8"))["permissions"]
+    check(S, "🤖 sign-in data, bubble token and private tasks are denied", all(any(x in d for d in perms["deny"]) for x in ("auth.json", "webauthn.json", "widget.token", "tasks/private.md")))
+    check(S, "🤖 it can't edit its own guard, the weekly log or results", not any(B._is_editable(x) for x in ("Dream App/bot.py", "06-Weekly-Log.md", "CLAUDE.md", "Dream App/quizzes/_results.md", "notes/../CLAUDE.md", "Dream App/config/settings.json"))
+          and B._is_editable("notes/a.md") and B._is_editable("Dream App/dreamapp.py"))
+    s0 = json.loads(ADMIN.get("/api/settings")[1])
+    ADMIN.post("/api/settings", dict(s0, app=dict(s0["app"], bot=False, bot_model="evil --flag")))
+    s1 = json.loads(ADMIN.get("/api/settings")[1])
+    check(S, "🤖 can be switched off in Settings; unknown model names dropped", send("x")[0] == 403 and s1["app"]["bot_model"] == "default")
+    ADMIN.post("/api/settings", s0)
+
+
 def start_server():
     global SERVER
     env = dict(os.environ, DREAM_PORT=str(PORT))
@@ -784,6 +879,7 @@ def main():
         sys.exit(2)
     try:
         run("2 · API", api)
+        run("2b · Assistant", bot)
         run("3 · Security", security)
         run("4 · Concurrency", concurrency)
         run("5 · Bubble logic", widget)

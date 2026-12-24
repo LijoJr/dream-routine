@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-24 19:41 · Linux · Python 3.10.12 · quick
+Run: 2026-12-24 19:59 · Linux · Python 3.10.12 · quick
 
-**281/281 passed**
+**308/308 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 26.3 ms each |
+| ES256 verify (pure Python) | 19.8 ms each |
 | timer push round-trip (app → server) | 1.2 ms avg |
-| bubble button render (cached after first) | 112 ms |
-| load /api/sync | 800 req/s · p50 17.5 ms · p95 74.1 · p99 170.8 · errors 0 |
-| single client /api/sync | p50 1.3 ms · p95 2.1 ms |
-| load heavy pages | 197 req/s · p50 38.8 ms · p95 104.1 · errors 0 |
-| page load | 206 KB in 2.8 ms |
-| stress burst (150 parallel) | 1000 req · 345 req/s · p99 1611 ms · max 2079 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3024 requests · errors 0 · memory 34→35 MB |
+| bubble button render (cached after first) | 108 ms |
+| load /api/sync | 1090 req/s · p50 16.8 ms · p95 21.2 · p99 26.1 · errors 0 |
+| single client /api/sync | p50 1.3 ms · p95 8.1 ms |
+| load heavy pages | 222 req/s · p50 35.0 ms · p95 95.3 · errors 0 |
+| page load | 216 KB in 1.6 ms |
+| stress burst (150 parallel) | 1000 req · 378 req/s · p99 1535 ms · max 2089 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3204 requests · errors 0 · memory 36→36 MB |
 
 ## 1 · Unit
 
@@ -142,6 +142,30 @@ Run: 2026-12-24 19:41 · Linux · Python 3.10.12 · quick
 - ✅ bye + 4 s of silence → bubble told the app is closed
 - ✅ app talks again → not closed
 - ✅ logout ends the session
+
+## 2b · Assistant
+
+- ✅ 🤖 /api/bot/send needs sign-in
+- ✅ 🤖 /api/bot/poll needs sign-in
+- ✅ 🤖 /api/bot/stop needs sign-in
+- ✅ 🤖 /api/bot/undo needs sign-in
+- ✅ 🤖 /api/bot/status needs sign-in
+- ✅ 🤖 another website can't use it (bad Origin)
+- ✅ 🤖 a question is answered; odd characters survive; message never on the command line
+- ✅ 🤖 the chat continues (session resumed)
+- ✅ 🤖 bad session / mode / empty message refused
+- ✅ 🤖 not signed in → says exactly what to do
+- ✅ 🤖 one answer at a time
+- ✅ 🤖 Stop ends it within seconds
+- ✅ 🤖 Fix edits a note and lists only what it changed
+- ✅ 🤖 Undo puts the note back and keeps what you typed meanwhile
+- ✅ 🤖 nothing left to undo → clear message
+- ✅ 🤖 Undo refuses to overwrite newer work
+- ✅ 🤖 a fix that breaks the app's code is put back automatically
+- ✅ 🤖 Ask mode has no edit or shell tool; permissions are never skipped
+- ✅ 🤖 sign-in data, bubble token and private tasks are denied
+- ✅ 🤖 it can't edit its own guard, the weekly log or results
+- ✅ 🤖 can be switched off in Settings; unknown model names dropped
 
 ## 3 · Security
 
@@ -307,6 +331,12 @@ Run: 2026-12-24 19:41 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ ⏳ further away or already past → no countdown
 - ✅ 🖥️ ⏳ it ticks every second
 - ✅ 🖥️ ⏳ format: 3 days = 72h 00m 00s, never negative
+- ✅ 🖥️ 🤖 bubble is on every page; panel opens on click
+- ✅ 🖥️ 🤖 question → answer in the panel, with the page as context
+- ✅ 🖥️ 🤖 an answer can't run code in the app (script, onerror, javascript: links removed)
+- ✅ 🖥️ 🤖 a fix shows the changed file and an Undo button
+- ✅ 🖥️ 🤖 Undo works from the panel
+- ✅ 🖥️ 🤖 hidden during a timed quiz
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

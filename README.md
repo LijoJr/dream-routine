@@ -8,6 +8,7 @@ A private, offline **study + routine dashboard** that runs on your own PC. Every
 - 🃏 **Flashcards** (Leitner spaced repetition) and 🧠 **MCQ quizzes** with a permanent wrong-answer bank
 - 🧪 **Labs** with FINDINGS, 🚩 **Mistakes** tracker (Open → Closed), 📝 **Notes** reader/editor with a ❓ gap list
 - 📅 Routine schedule alerts, 🧭 plan / 💰 money pages as collapsible, searchable cards with 📄 PDF export
+- 🤖 **Assistant** (optional): ask questions or fix small bugs inside the app through your own [Claude Code](https://code.claude.com) install; read-only unless you choose Fix. Files it reads are sent to Anthropic under your account
 - 🎨 macOS-style glass UI, light/dark/auto, local sign-in (salted PBKDF2)
 
 ## ▶️ Quick start (Windows)

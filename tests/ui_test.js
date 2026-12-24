@@ -240,6 +240,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(1600); ev("cdTick()");
   check("⏳ it ticks every second", cds[0].textContent !== t1, t1 + " → " + cds[0].textContent);
   check("⏳ format: 3 days = 72h 00m 00s, never negative", ev("cdText(72*36e5)") === "72h 00m 00s" && ev("cdText(-5)") === "0h 00m 00s");
+  // 20. 🤖 assistant bubble
+  ev("STATE.qtimer=false;go('today')"); await sleep(1000); ev("botShow()");
+  const D = w.document, bb = D.getElementById("botbtn");
+  check("🤖 bubble is on every page; panel opens on click", bb && !bb.hidden && (bb.click(), D.getElementById("botpanel") && !D.getElementById("botpanel").hidden));
+  const waitBot = async () => { for (let k = 0; k < 60 && ev("BOT.job"); k++) await sleep(150); };
+  D.getElementById("botin").value = "hello bot"; D.getElementById("botgo").click(); await sleep(300); await waitBot();
+  check("🤖 question → answer in the panel, with the page as context", /Echo: hello bot/.test(D.getElementById("botlist").textContent) && /Page: Today/.test(D.getElementById("botlist").textContent), D.getElementById("botlist").textContent.slice(0, 200));
+  try { w.marked = require("marked"); } catch (e) { } ev("botSend('XSS')"); await sleep(300); await waitBot(); await sleep(200);
+  const ansr = [...D.querySelectorAll(".bmsg.ai")].pop();
+  check("🤖 an answer can't run code in the app (script, onerror, javascript: links removed)", !w.__pwn && !ansr.querySelector("img,script,[onerror]") && (!w.marked || ansr.querySelector("strong"))
+    && [...ansr.querySelectorAll("a")].every(x => !x.getAttribute("href") || x.href.startsWith("https://learn")), ansr.innerHTML.slice(0, 300));
+  ev("BOT.mode='fix';botDraw();botSend('FIXNOTE')"); await sleep(300); await waitBot(); await sleep(200);
+  const ub = D.querySelector(".bundo");
+  check("🤖 a fix shows the changed file and an Undo button", ub && /notes\/test\.md/.test(D.getElementById("botlist").textContent));
+  if (ub) { ub.click(); await sleep(500); }
+  check("🤖 Undo works from the panel", /Undone/.test(D.getElementById("botlist").textContent));
+  ev("const _q=document.createElement('span');_q.id='qclock';document.getElementById('main').appendChild(_q);botShow()");
+  check("🤖 hidden during a timed quiz", bb.hidden && D.getElementById("botpanel").hidden);
+  ev("document.getElementById('qclock').remove();BOT.open=false;botDraw();botShow()");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

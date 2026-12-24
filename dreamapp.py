@@ -49,7 +49,7 @@ DEFAULT_SETTINGS = {
     "milestones": [
         {"label": "Cloud Fundamentals exam (example, edit in Settings)", "date": "2027-03-31"},
     ],
-    "app": {"start_with_windows": True, "bubble_autostart": True, "mini_timer": False, "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
+    "app": {"start_with_windows": True, "bubble_autostart": True, "mini_timer": False, "bot": True, "bot_model": "default", "alerts_focus": [10, 5, 1], "alert_break": True, "alert_sound": True},
     "reminders": [
         {"label": "Log your day", "time": "21:20", "days": "daily"},
         {"label": "Sunday weekly review", "time": "18:00", "days": "sun"},
@@ -740,7 +740,8 @@ def clean_settings(b):
     marks = sorted({int(x) for x in a.get("alerts_focus", d["alerts_focus"]) if str(x).isdigit() and 1 <= int(x) <= 30}, reverse=True)[:5]
     s["app"] = {"start_with_windows": bool(a.get("start_with_windows", d["start_with_windows"])),
                 "bubble_autostart": bool(a.get("bubble_autostart", d["bubble_autostart"])),
-                "mini_timer": bool(a.get("mini_timer", d["mini_timer"])), "alerts_focus": marks,
+                "mini_timer": bool(a.get("mini_timer", d["mini_timer"])), "bot": bool(a.get("bot", d["bot"])),
+                "bot_model": a.get("bot_model") if a.get("bot_model") in botmod.MODELS else "default", "alerts_focus": marks,
                 "alert_break": bool(a.get("alert_break", d["alert_break"])), "alert_sound": bool(a.get("alert_sound", d["alert_sound"]))}
     s["milestones"] = []
     for m in b.get("milestones", [])[:12]:
@@ -1110,6 +1111,15 @@ def scan_labs():
     return {"tracks": tracks}
 
 
+# ---------------- 🤖 in-app assistant (bot.py → Claude Code CLI) ----------------
+import sys as _sys
+if APP_DIR not in _sys.path:
+    _sys.path.insert(0, APP_DIR)
+import bot as botmod
+
+BOT = botmod.Bot(ROOT, APP_DIR)
+
+
 # ---------------- HTTP ----------------
 class Handler(http.server.BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="text/plain; charset=utf-8", cookie=None, csp=None):
@@ -1385,6 +1395,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     WIDGET["state"] = b.get("state", {}) if isinstance(b.get("state"), dict) else {}
                     cmds, WIDGET["cmds"] = WIDGET["cmds"], []
                 return self._json({"cmds": cmds})
+            if p.startswith("/api/bot/"):
+                if not load_settings()["app"].get("bot", True):
+                    return self._send(403, "The assistant is switched off in Settings")
+                try:
+                    if p == "/api/bot/send":
+                        return self._json({"id": BOT.start(b.get("message"), str(b.get("mode", "ask")), str(b.get("context") or ""),
+                                                           str(b.get("session") or ""), load_settings()["app"].get("bot_model", "default"))})
+                    if p == "/api/bot/poll":
+                        return self._json(BOT.poll(str(b.get("id", ""))))
+                    if p == "/api/bot/stop":
+                        return self._json(BOT.stop())
+                    if p == "/api/bot/undo":
+                        return self._json(BOT.undo())
+                    if p == "/api/bot/status":
+                        return self._json(BOT.status())
+                except botmod.BotError as e:
+                    return self._send(400, str(e))
             if p == "/api/restart":
                 threading.Thread(target=restart_server, daemon=True).start()
                 return self._json({"ok": True})
@@ -1734,6 +1761,15 @@ body:not(.reveal) .priv:not(.peek)::selection{background:transparent}
 #privbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}#privbtn.on{background:rgba(255,159,10,.2);color:#ffb340}
 #ytbox{position:fixed;left:240px;bottom:14px;z-index:9000;width:300px;border-radius:14px;padding:6px 8px 8px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
 #ytbox iframe{width:100%;height:160px;border:0;border-radius:10px}#ytbox.min iframe{height:0}#ytbox .ythead{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;padding:2px 4px 6px}
+#botbtn{position:fixed;right:22px;bottom:22px;z-index:60;width:54px;height:54px;padding:0;border-radius:50%;font-size:26px;line-height:1;background:linear-gradient(145deg,#8e8cff,#5e5ce6);box-shadow:0 10px 28px rgba(0,0,0,.4);transition:transform .15s}
+#botbtn:hover{transform:translateY(-3px)}#botbtn.busy{animation:botp 1.4s ease-in-out infinite}@keyframes botp{50%{box-shadow:0 0 0 9px rgba(142,140,255,.25)}}@media(prefers-reduced-motion:reduce){#botbtn.busy{animation:none;outline:3px solid #8e8cff}}
+#toasts{bottom:92px}
+#botpanel{position:fixed;right:22px;bottom:88px;z-index:61;width:min(420px,calc(100vw - 44px));height:min(600px,calc(100vh - 120px));display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:var(--card);box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.bhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.bhead .seg{margin-left:auto}
+#botlist{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}.bmsg{max-width:92%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.bmsg.me{align-self:flex-end;background:#5e5ce6;color:#fff;white-space:pre-wrap}.bmsg.ai{align-self:flex-start;background:var(--card2)}.btxt>:first-child{margin-top:0}.btxt>:last-child{margin-bottom:0}.btxt pre{overflow-x:auto;padding:8px;border-radius:8px;background:var(--field)}.btxt table{display:block;overflow-x:auto}
+.bsteps,.bwait,.bnote{font-size:12px;color:var(--mut);margin-bottom:4px}.berr{font-size:12.5px;color:var(--bad)}.bhello{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.bfoot{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}.bfoot textarea{flex:1;resize:none;font:inherit;font-size:13.5px;border-radius:10px;padding:8px 10px;background:var(--field);color:var(--text);border:1px solid var(--line2)}
 .cd{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--warn);white-space:nowrap;line-height:1.3}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
@@ -1902,7 +1938,7 @@ document.addEventListener('click',e=>{const p=e.target.closest&&e.target.closest
   document.addEventListener('mousedown',hide,true);document.addEventListener('scroll',hide,true);})();
 function courseTips(root){(root||document).querySelectorAll('button,.chip,.tag2,.tag,h3,.mm,.nb,option,.qbadge,.lbl').forEach(el=>{
   if(el.title||el.dataset.ct||el.dataset.tip)return;const t=el.textContent||'';if(t.length>80)return;const info=courseInfo(t);if(info){el.title=info;el.dataset.ct='1';}});}
-new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],[data-cd],#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
+new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],[data-cd],#botpanel,#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
   clearTimeout(STATE._ct);STATE._ct=setTimeout(()=>{courseTips(document.body);maskPrivate($('#main'));maskPrivate($('#drpop'));},60);}).observe(document.documentElement,{childList:true,subtree:true});
 const ICONS={
  home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -1973,6 +2009,52 @@ function applyTheme(s){s=s||S;const th=s.theme==='system'?(matchMedia('(prefers-
   try{localStorage.setItem('dr_look',JSON.stringify({theme:s.theme,accent:s.accent,accent2:s.accent2}));}catch(e){}}
 try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(S)applyTheme();else{try{const l=JSON.parse(localStorage.getItem('dr_look')||'null');if(l)applyTheme(l);}catch(e){}}});
+
+/* ---------- 🤖 in-app assistant: chat bubble that runs Claude Code on this PC (bot.py) ---------- */
+/* answers can quote files and web pages, so their HTML is never trusted: only plain formatting tags survive */
+const BOT_TAGS=new Set('P BR STRONG B EM I CODE PRE UL OL LI H1 H2 H3 H4 H5 H6 BLOCKQUOTE TABLE THEAD TBODY TR TH TD HR A DEL'.split(' '));
+function safeMd(t){if(!window.marked)return '<pre>'+esc(t)+'</pre>';const d=new DOMParser().parseFromString(marked.parse(t||''),'text/html');
+  const walk=n=>{[...n.children].forEach(e=>{walk(e);if(!BOT_TAGS.has(e.tagName)){e.replaceWith(document.createTextNode(e.textContent));return;}
+    const h=e.tagName==='A'?e.getAttribute('href')||'':'';[...e.attributes].forEach(a=>e.removeAttribute(a.name));
+    if(/^https?:\/\//i.test(h)){e.setAttribute('href',h);e.setAttribute('target','_blank');e.setAttribute('rel','noopener noreferrer');}});};walk(d.body);return d.body.innerHTML;}
+const BOT={msgs:[],session:'',mode:'ask',open:false,job:null};
+try{Object.assign(BOT,JSON.parse(sessionStorage.getItem('dr_bot')||'{}'));}catch(e){}
+function botSave(){try{sessionStorage.setItem('dr_bot',JSON.stringify({msgs:BOT.msgs.slice(-30),session:BOT.session,mode:BOT.mode,open:BOT.open,job:BOT.job}));}catch(e){}}
+function botShow(){const on=!!(S&&(!S.app||S.app.bot!==false))&&!$('#app').hidden&&!$('#qclock');  /* hidden in a timed quiz: that score must be yours */
+  let b=$('#botbtn');if(!b){if(!on)return;b=document.createElement('button');b.id='botbtn';b.textContent='🤖';b.title='Ask Claude: quick answers, or fix something in the app';b.onclick=()=>{BOT.open=!BOT.open;botSave();botDraw();if(BOT.open&&$('#botin'))$('#botin').focus();};document.body.appendChild(b);
+    if(BOT.job)botPoll();}
+  b.hidden=!on;b.classList.toggle('busy',!!BOT.job);const p=$('#botpanel');if(p)p.hidden=!on||!BOT.open;else if(on&&BOT.open)botDraw();}
+function botMsg(m){if(m.who==='me')return `<div class="bmsg me">${esc(m.text)}</div>`;
+  return `<div class="bmsg ai">${m.steps&&m.steps.length?`<div class="bsteps">${esc(m.steps[m.steps.length-1])}${m.steps.length>1?` · ${m.steps.length} steps`:''}</div>`:''}${m.text?`<div class="btxt">${safeMd(m.text)}</div>`:m.live?'<div class="bwait">Thinking…</div>':''}
+    ${m.error?`<div class="berr">⚠️ ${esc(m.error)}</div>`:''}${m.note?`<div class="bnote">${esc(m.note)}</div>`:''}
+    ${m.changed&&m.changed.length?`<div class="bnote">✏️ Changed: ${m.changed.map(esc).join(', ')}</div>${m.undone?'<div class="bnote">↩️ Undone</div>':m.undo?'<button class="ghost bundo">↩️ Undo this fix</button>':''}`:''}</div>`;}
+function botList(){const l=$('#botlist');if(!l)return;const stick=l.scrollHeight-l.scrollTop-l.clientHeight<60;
+  l.innerHTML=BOT.msgs.length?BOT.msgs.map(botMsg).join(''):`<div class="bhello"><b>Ask me anything</b><div class="lbl">Quick answers from your notes, plans and the web. I know which page or question you're on.</div>
+    ${['Explain this in simple words','What should I study next?','How much did I study this week?'].map(x=>`<button class="chip bsug">${x}</button>`).join('')}</div>`;
+  l.querySelectorAll('.bsug').forEach(b=>b.onclick=()=>botSend(b.textContent));l.querySelectorAll('.bundo').forEach(b=>b.onclick=botUndo);maskPrivate(l);if(stick)l.scrollTop=l.scrollHeight;}
+function botDraw(){let p=$('#botpanel');if(!p){p=document.createElement('div');p.id='botpanel';p.className='glass';document.body.appendChild(p);}
+  p.hidden=!BOT.open;if(!BOT.open)return;const old=$('#botin')?$('#botin').value:'';
+  p.innerHTML=`<div class="bhead"><b>🤖 Assistant</b><div class="seg"><button data-bm="ask" class="${BOT.mode==='ask'?'on':''}" title="Read-only: answers, never changes a file">💬 Ask</button><button data-bm="fix" class="${BOT.mode==='fix'?'on':''}" title="Can edit the app's code, notes, flashcards and quizzes. Checked afterwards, with Undo">🛠️ Fix</button></div>
+     <button class="icon" id="botnew" title="Start a new chat">🧹</button><button class="icon" id="botx" title="Close (the chat stays)">✕</button></div>
+    <div id="botlist"></div><div class="bfoot"><textarea id="botin" rows="2" placeholder="${BOT.mode==='fix'?'Describe the bug or change…':'Ask a question…'}"></textarea><button id="botgo">${BOT.job?'■ Stop':'Send'}</button></div>`;
+  const i=$('#botin');i.value=old;i.onfocus=()=>{STATE.editing=true;};i.onblur=()=>{STATE.editing=false;};
+  i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!BOT.job)botSend();}else if(e.key==='Escape'){BOT.open=false;botSave();botDraw();}};
+  p.querySelectorAll('[data-bm]').forEach(b=>b.onclick=()=>{BOT.mode=b.dataset.bm;botSave();botDraw();});
+  $('#botx').onclick=()=>{BOT.open=false;botSave();botDraw();};
+  $('#botnew').onclick=()=>{if(BOT.job)return toast('Stop the current answer first','err');BOT.msgs=[];BOT.session='';botSave();botDraw();};
+  $('#botgo').onclick=()=>BOT.job?api('/api/bot/stop',{}).catch(e=>toast(e.message,'err')):botSend();botList();const l=$('#botlist');l.scrollTop=l.scrollHeight;}
+function botContext(){const c=STATE.reportCtx;return `Page: ${c?c.module:VIEW_NAMES[STATE.view]||STATE.view}.`+(c&&c.ref?` Item: ${c.ref}.`:'')+(c&&c.text?` On screen: "${c.text.slice(0,900)}"`:'');}
+async function botSend(t){const i=$('#botin'),text=(typeof t==='string'?t:i.value).trim();if(!text||BOT.job)return;
+  BOT.job='starting';BOT.msgs.push({who:'me',text},{who:'ai',text:'',live:true});if(i)i.value='';botSave();botDraw();botShow();
+  try{const r=await api('/api/bot/send',{message:text,mode:BOT.mode,context:botContext(),session:BOT.session});BOT.job=r.id;botSave();botPoll();}
+  catch(e){BOT.job=null;Object.assign(BOT.msgs[BOT.msgs.length-1],{live:false,error:e.message});botSave();botDraw();botShow();}}
+async function botPoll(){const id=BOT.job,m=BOT.msgs[BOT.msgs.length-1];if(!id||!m||BOT.polling)return;BOT.polling=true;let miss=0;
+  while(BOT.job===id){let r;try{r=await api('/api/bot/poll',{id});miss=0;}catch(e){if(/fetch|network/i.test(e.message)&&++miss<20){await new Promise(z=>setTimeout(z,1000));continue;}BOT.job=null;Object.assign(m,{live:false,error:e.message});break;}
+    const was=m.text+(m.steps||[]).length;Object.assign(m,{text:r.text,steps:r.steps,error:r.error,note:r.note,changed:r.changed});if(r.session)BOT.session=r.session;
+    if(r.done){m.live=false;if(r.stopped&&!r.error)m.note=(m.note?m.note+' ':'')+'⏹ Stopped.';if(r.changed.length){BOT.msgs.forEach(x=>{x.undo=false;});m.undo=r.can_undo;}BOT.job=null;if(!BOT.open)toast('🤖 Your answer is ready');break;}
+    if(was!==m.text+(m.steps||[]).length){botSave();botList();}await new Promise(z=>setTimeout(z,500));}
+  BOT.polling=false;botSave();botDraw();botShow();}
+async function botUndo(){try{const r=await api('/api/bot/undo',{});BOT.msgs.forEach(x=>{if(x.undo){x.undo=false;x.undone=true;}});botSave();botList();toast('↩️ Put back: '+r.files.join(', '));}catch(e){toast(e.message,'err');}}
 
 /* ---------- 🚩 report a problem on the current page / item (quiz question, flashcard, note, mind map, plan…) ---------- */
 const VIEW_NAMES={today:'Today',focus:'Focus',stats:'Statistics',cards:'Flashcards',quiz:'Quiz',labs:'Labs',mistakes:'Mistakes',notes:'Notes',mindmap:'Mind map',diagrams:'Diagrams',settings:'Settings'};
@@ -2047,7 +2129,7 @@ async function fingerprintSetup(pw){
   catch(e){throw new Error(e.name==='NotAllowedError'?'Cancelled, or Windows Hello is not set up (Windows Settings → Accounts → Sign-in options → Fingerprint)':e.name==='InvalidStateError'?'This PC is already set up':e.message);}
   await api('/api/webauthn/register',{clientDataJSON:bufB64u(c.response.clientDataJSON),attestationObject:bufB64u(c.response.attestationObject),label:'Windows Hello · this PC'});
 }
-function showAuth(mode,fp){window._fpSet=!!fp;
+function showAuth(mode,fp){['#botbtn','#botpanel'].forEach(q=>{const e=$(q);if(e)e.hidden=true;});window._fpSet=!!fp;
   STATE.loops.forEach(clearInterval);STATE.loops=[];if(STATE.wk){STATE.wk.terminate();STATE.wk=null;}
   $('#app').hidden=true;const a=$('#auth');a.hidden=false;const setup=mode==='setup';
   let nm='';try{nm=localStorage.getItem('dr_name')||'';}catch(e){}
@@ -2105,7 +2187,7 @@ async function boot(){
   document.querySelectorAll('#themeseg button').forEach(b=>b.onclick=async()=>{S.theme=b.dataset.t;applyTheme();S=await api('/api/settings',S);});
   setReveal(false);  /* privacy: hidden on every start; switch in Settings → 🔒 Privacy */
   $('#reportbtn').onclick=()=>openReport();
-  $('#logout').onclick=async()=>{await api('/api/logout',{});showAuth('login');};
+  $('#logout').onclick=async()=>{Object.assign(BOT,{msgs:[],session:'',job:null,open:false});try{sessionStorage.removeItem('dr_bot');}catch(e){}await api('/api/logout',{});showAuth('login');};
   nav();await go(STATE.view);startLoops();
   if(S.notifications&&'Notification' in window&&Notification.permission==='default')toast('Tip: Settings → enable desktop notifications for schedule alerts');
 }
@@ -2144,7 +2226,7 @@ const CD_MS=72*36e5,cdTarget=x=>new Date(x.date+'T'+(x.time||'00:00')+':00').get
 function cdText(ms){const s=Math.max(0,Math.ceil(ms/1000)),p=n=>String(n).padStart(2,'0');return `${Math.floor(s/3600)}h ${p(Math.floor(s/60)%60)}m ${p(s%60)}s`;}
 function cdTick(){document.querySelectorAll('[data-cd]').forEach(e=>{const left=+e.dataset.cd-Date.now(),on=left>0&&left<=CD_MS;e.hidden=!on;if(on){const t=cdText(left);if(e.textContent!==t)e.textContent=t;}});}
 function clock(){
-  cdTick();
+  cdTick();botShow();
   const n=new Date();$('#clock').textContent=n.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
   if(!S)return;timerTick();const sc=scheduleNow();
   $('#nowpill').innerHTML=(sc.cur?`<b>Now</b> ${esc(sc.cur.label)}${sc.cur.p?' <span class="lbl">('+esc(sc.cur.p)+')</span>':''}`:'<b>Free time</b>')+(sc.next?`<span class="sep">·</span><b>Next</b> ${esc(sc.next.label)} at ${fmt(sc.next.start)}`:'');
@@ -3170,6 +3252,8 @@ async function vSettings(m){
       <div class="glass card"><h3>🖥️ App &amp; bubble</h3>
        <label class="swrow"><input type="checkbox" role="switch" id="s-win" ${(s.app||{}).start_with_windows!==false?'checked':''}><span>🪟 Start the background service when Windows starts (no window — just keeps the app ready)</span></label>
        <label class="swrow"><input type="checkbox" role="switch" id="s-bub" ${(s.app||{}).bubble_autostart!==false?'checked':''}><span>🫧 Start the desktop bubble with the app</span></label>
+       <label class="swrow"><input type="checkbox" role="switch" id="s-bot" ${(s.app||{}).bot!==false?'checked':''}><span>🤖 Assistant bubble (uses Claude Code on this PC and your Claude plan's usage)</span></label>
+       <label class="swrow"><span>🧠 Assistant model</span><select id="s-botm">${[['default','Claude Code default'],['haiku','Haiku · fastest'],['sonnet','Sonnet · balanced'],['opus','Opus · strongest']].map(([v,l])=>`<option value="${v}" ${((s.app||{}).bot_model||'default')===v?'selected':''}>${l}</option>`).join('')}</select></label>
        <label class="swrow"><input type="checkbox" role="switch" id="s-mini" ${(s.app||{}).mini_timer?'checked':''}><span>⏱️ Floating mini timer inside the app (on pages other than Focus, when the desktop bubble is off)</span></label>
        <div class="lbl" style="margin:10px 0 6px">⏰ Countdown alerts in a focus session (minutes left)</div>
        <div class="row" style="margin:0;gap:8px">${[30,20,15,10,5,3,2,1].map(n=>`<label class="chipck"><input type="checkbox" data-al="${n}" ${((s.app||{}).alerts_focus||[10,5,1]).includes(n)?'checked':''}><span>${n} min</span></label>`).join('')}</div>
@@ -3205,7 +3289,7 @@ async function vSettings(m){
     $('#s-perm').onclick=async()=>{if(!('Notification' in window))return toast('Notifications not supported here','err');const p=await Notification.requestPermission();toast(p==='granted'?'✓ Desktop notifications enabled':'Notifications blocked — allow them in the browser settings',p==='granted'?'':'err');};
     const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
       s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
-      s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,mini_timer:$('#s-mini').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
+      s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,mini_timer:$('#s-mini').checked,bot:$('#s-bot').checked,bot_model:$('#s-botm').value,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
       s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value,time:m.querySelector(`[data-mt="${i}"]`).value}));
       s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
     $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};
@@ -3325,7 +3409,19 @@ def idle_watch():
 
 # ---------------- 🔄 restart in place (load a new version without closing the window) ----------------
 SERVER = None
-CODE_MTIME = os.path.getmtime(os.path.abspath(__file__))
+CODE_FILES = (os.path.abspath(__file__), os.path.join(APP_DIR, "bot.py"))
+CODE_MTIME = [os.path.getmtime(f) for f in CODE_FILES]
+
+
+def _code_hash():
+    h = hashlib.sha256()
+    for f in CODE_FILES:
+        with open(f, "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()
+
+
+CODE_HASH = _code_hash()
 HANDOFF_REL = A("config/.handoff.json")
 
 
@@ -3342,8 +3438,16 @@ APP_VERSION = _app_version()
 
 
 def code_changed():
+    """True when the code on disk really differs (an undone fix only changes the date, not the content)."""
+    global CODE_MTIME
     try:
-        return os.path.getmtime(os.path.abspath(__file__)) != CODE_MTIME
+        now = [os.path.getmtime(f) for f in CODE_FILES]
+        if now == CODE_MTIME:
+            return False
+        if _code_hash() != CODE_HASH:
+            return True
+        CODE_MTIME = now
+        return False
     except OSError:
         return False
 
@@ -3352,6 +3456,11 @@ def restart_server():
     """Hand the sign-in sessions + bubble token to a fresh copy of this server, start it, then exit."""
     import subprocess, sys
     time.sleep(0.4)  # let the HTTP reply go out first
+    BOT.stop()
+    for _ in range(50):  # a stopped fix first puts its files back
+        if not BOT.status()["busy"]:
+            break
+        time.sleep(0.1)
     with LOCK:
         live = {k: v for k, v in SESSIONS.items() if v["exp"] > time.time()}
     try:
