@@ -231,6 +231,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ev("S.app.mini_timer=true;updFloat(true)");
   check("⏱️ it comes back when switched on in Settings", w.document.getElementById("tfloat") && !w.document.getElementById("tfloat").hidden);
   ev("S.app.mini_timer=false;updFloat(true);resetTimer(true);");
+  // 19. ⏳ live h m s countdown in the last 3 days
+  ev("const _i=h=>{const d=new Date(Date.now()+h*36e5);return {date:ld(d),time:hhmm(d)};};S.milestones=[{label:'Near',..._i(48)},{label:'Far',..._i(100)},{label:'Past',..._i(-2)}];STATE.editing=false;go('today')"); await sleep(1500);
+  const cds = [...w.document.querySelectorAll("[data-cd]")];
+  const t1 = cds[0] && cds[0].textContent;
+  check("⏳ within 3 days → live 47h 59m style countdown", cds[0] && !cds[0].hidden && /^4[78]h \d\dm \d\ds$/.test(t1), t1);
+  check("⏳ further away or already past → no countdown", cds[1] && cds[1].hidden && cds[2] && cds[2].hidden);
+  await sleep(1600); ev("cdTick()");
+  check("⏳ it ticks every second", cds[0].textContent !== t1, t1 + " → " + cds[0].textContent);
+  check("⏳ format: 3 days = 72h 00m 00s, never negative", ev("cdText(72*36e5)") === "72h 00m 00s" && ev("cdText(-5)") === "0h 00m 00s");
   check("no JavaScript errors on the page", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(JSON.stringify(out));

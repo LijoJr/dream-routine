@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v5.3.0 — 2026-12-24
+- feat: ⏳ live countdown on Today: a milestone in its last 3 days shows "71h 59m 58s" and ticks every second (days only before that)
+- feat: milestones have an optional start time (Settings → Milestones), so the countdown runs to the exam start, not midnight
+- test: 281 checks
+
 ## v5.2.0 — 2026-12-22
 - feat (his ask): 🖼️ Diagrams page — pictures from `notes/diagrams/<course>/`, grouped by topic with captions from `index.md`; topic chips, search, full-size viewer (‹ › arrow keys, zoom, 🚩 report) and 🙈 recall mode (captions hidden until you've explained the flow). Any picture dropped into the folder shows up under "Not sorted yet". Pictures live in notes/, so they never go to the public repo
 - test: diagrams list, sign-in and path-safety checks

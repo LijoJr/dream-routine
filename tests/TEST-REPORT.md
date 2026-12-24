@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-19 12:29 · Linux · Python 3.10.12 · quick
+Run: 2026-12-24 19:41 · Linux · Python 3.10.12 · quick
 
-**271/271 passed**
+**281/281 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 32.5 ms each |
-| timer push round-trip (app → server) | 2.4 ms avg |
-| bubble button render (cached after first) | 104 ms |
-| load /api/sync | 761 req/s · p50 19.3 ms · p95 69.6 · p99 142.0 · errors 0 |
-| single client /api/sync | p50 1.5 ms · p95 2.3 ms |
-| load heavy pages | 220 req/s · p50 35.6 ms · p95 97.9 · errors 0 |
-| page load | 199 KB in 1.2 ms |
-| stress burst (150 parallel) | 1000 req · 384 req/s · p99 1679 ms · max 2096 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3162 requests · errors 0 · memory 35→35 MB |
+| ES256 verify (pure Python) | 26.3 ms each |
+| timer push round-trip (app → server) | 1.2 ms avg |
+| bubble button render (cached after first) | 112 ms |
+| load /api/sync | 800 req/s · p50 17.5 ms · p95 74.1 · p99 170.8 · errors 0 |
+| single client /api/sync | p50 1.3 ms · p95 2.1 ms |
+| load heavy pages | 197 req/s · p50 38.8 ms · p95 104.1 · errors 0 |
+| page load | 206 KB in 2.8 ms |
+| stress burst (150 parallel) | 1000 req · 345 req/s · p99 1611 ms · max 2079 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3024 requests · errors 0 · memory 34→35 MB |
 
 ## 1 · Unit
 
@@ -123,10 +123,16 @@ Run: 2026-12-19 12:29 · Linux · Python 3.10.12 · quick
 - ✅ ❓ add a new doubt → new row waiting for Claude's answer, table stays intact
 - ✅ ❓ the new doubt is listed as waiting (not answered)
 - ✅ ❓ can't add doubts outside notes/
+- ✅ 🖼️ diagrams: topic, caption, unlisted picture kept, missing file skipped
+- ✅ 🖼️ picture served
+- ✅ 🖼️ needs sign-in
+- ✅ 🖼️ can't leave the diagrams folder or fetch other types
 - ✅ 🎧 /api/sounds lists audio files only
 - ✅ 🎧 a sound file is served as audio
 - ✅ 🎧 sounds can't escape the folder / need sign-in
 - ✅ ⏱ timed quiz result records time used / limit
+- ✅ ⏳ milestone start time saves; empty time is allowed
+- ✅ ⏳ bad milestone time rejected
 - ✅ settings have an App & bubble section (bubble on at start, alerts 10/5/1)
 - ✅ start with Windows (background service) is on by default
 - ✅ app settings save; alert minutes cleaned (1–30, sorted, junk dropped)
@@ -297,6 +303,10 @@ Run: 2026-12-19 12:29 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 📚 and today's goal in minutes
 - ✅ 🖥️ ⏱️ no floating mini timer over pages by default
 - ✅ 🖥️ ⏱️ it comes back when switched on in Settings
+- ✅ 🖥️ ⏳ within 3 days → live 47h 59m style countdown
+- ✅ 🖥️ ⏳ further away or already past → no countdown
+- ✅ 🖥️ ⏳ it ticks every second
+- ✅ 🖥️ ⏳ format: 3 days = 72h 00m 00s, never negative
 - ✅ 🖥️ no JavaScript errors on the page
 
 ## 10 · App launcher

@@ -393,6 +393,13 @@ def api(S):
     # ⏱ timed quiz result line
     ADMIN.post("/api/quiz-result", {"quiz": "Dream App/quizzes/t-set1.md", "score": 1, "total": 1, "missed": [], "timed": True, "used": 75, "limit": 90})
     check(S, "⏱ timed quiz result records time used / limit", "⏱ timed 1:15 of 1:30" in M.read(M.A("quizzes/_results.md")))
+    # ⏳ milestone start time
+    s0 = json.loads(ADMIN.get("/api/settings")[1])
+    ms = lambda tm: dict(s0, milestones=[{"label": "Exam", "date": "2027-01-04", "time": tm}])
+    check(S, "⏳ milestone start time saves; empty time is allowed", json.loads(ADMIN.post("/api/settings", ms("11:15"))[1])["milestones"][0].get("time") == "11:15"
+          and "time" not in json.loads(ADMIN.post("/api/settings", ms(""))[1])["milestones"][0])
+    check(S, "⏳ bad milestone time rejected", ADMIN.post("/api/settings", ms("25:99"))[0] == 400)
+    ADMIN.post("/api/settings", s0)
     # 🖥️ App & bubble settings
     st, body, _ = ADMIN.get("/api/settings")
     s0 = json.loads(body)

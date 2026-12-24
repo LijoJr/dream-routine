@@ -748,7 +748,12 @@ def clean_settings(b):
         if not label:
             continue
         datetime.date.fromisoformat(date)
-        s["milestones"].append({"label": label, "date": date})
+        row, tm = {"label": label, "date": date}, str(m.get("time") or "").strip()
+        if tm:
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", tm):
+                raise ValueError(f"milestone time '{tm}' must be HH:MM")
+            row["time"] = tm
+        s["milestones"].append(row)
     s["reminders"] = []
     for m in b.get("reminders", [])[:20]:
         label, tm, days = str(m.get("label", "")).strip()[:60], str(m.get("time", "")), str(m.get("days", "daily")).lower()
@@ -1574,7 +1579,7 @@ textarea{width:100%;min-height:340px;font-family:"SF Mono",Menlo,Consolas,monosp
 @keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 .exp{margin:14px 0 10px;padding:11px 14px;border-left:3px solid var(--acc);background:var(--card2);border-radius:0 8px 8px 0;font-size:13.5px}
 .track{margin:20px 0 8px;text-transform:uppercase;letter-spacing:.07em;font-size:11.5px;color:var(--mut);font-weight:600}
-.mrow{display:grid;grid-template-columns:1fr 160px 40px;gap:8px;margin-bottom:8px}.rrow{display:grid;grid-template-columns:1fr 110px 140px 40px;gap:8px;margin-bottom:8px}
+.mrow{display:grid;grid-template-columns:minmax(0,1fr) 150px 110px 40px;gap:8px;margin-bottom:8px}.rrow{display:grid;grid-template-columns:1fr 110px 140px 40px;gap:8px;margin-bottom:8px}
 .palette{display:flex;gap:8px}.sw{width:24px;height:24px;border-radius:50%;cursor:pointer;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line2);transition:transform .12s}.sw:hover{transform:scale(1.12)}
 .savebar{position:sticky;bottom:0;padding:12px 0;display:flex;gap:10px;align-items:center;background:var(--bg)}
 #toasts{position:fixed;right:20px;bottom:20px;z-index:50;display:flex;flex-direction:column;gap:8px}
@@ -1729,6 +1734,7 @@ body:not(.reveal) .priv:not(.peek)::selection{background:transparent}
 #privbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}#privbtn.on{background:rgba(255,159,10,.2);color:#ffb340}
 #ytbox{position:fixed;left:240px;bottom:14px;z-index:9000;width:300px;border-radius:14px;padding:6px 8px 8px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
 #ytbox iframe{width:100%;height:160px;border:0;border-radius:10px}#ytbox.min iframe{height:0}#ytbox .ythead{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;padding:2px 4px 6px}
+.cd{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--warn);white-space:nowrap;line-height:1.3}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
 .qnav{justify-content:space-between;margin-top:14px}.qnav #next{margin-left:auto}
@@ -1896,7 +1902,7 @@ document.addEventListener('click',e=>{const p=e.target.closest&&e.target.closest
   document.addEventListener('mousedown',hide,true);document.addEventListener('scroll',hide,true);})();
 function courseTips(root){(root||document).querySelectorAll('button,.chip,.tag2,.tag,h3,.mm,.nb,option,.qbadge,.lbl').forEach(el=>{
   if(el.title||el.dataset.ct||el.dataset.tip)return;const t=el.textContent||'';if(t.length>80)return;const info=courseInfo(t);if(info){el.title=info;el.dataset.ct='1';}});}
-new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
+new MutationObserver(ms=>{if(ms.every(x=>x.target.closest&&x.target.closest('[data-tt],[data-cd],#clock,#nowpill,#sync,#toasts')))return;  /* ignore the ticking clock */
   clearTimeout(STATE._ct);STATE._ct=setTimeout(()=>{courseTips(document.body);maskPrivate($('#main'));maskPrivate($('#drpop'));},60);}).observe(document.documentElement,{childList:true,subtree:true});
 const ICONS={
  home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -2133,7 +2139,12 @@ function scheduleNow(){
   items.sort((a,b)=>a.start-b.start);
   return {cur:items.find(i=>i.kind==='block'&&i.start<=mins&&mins<i.end),next:items.find(i=>i.start>mins),items,mins};
 }
+/* ⏳ live countdown: a milestone in its last 3 days (72 h) shows h m s and ticks every second */
+const CD_MS=72*36e5,cdTarget=x=>new Date(x.date+'T'+(x.time||'00:00')+':00').getTime();
+function cdText(ms){const s=Math.max(0,Math.ceil(ms/1000)),p=n=>String(n).padStart(2,'0');return `${Math.floor(s/3600)}h ${p(Math.floor(s/60)%60)}m ${p(s%60)}s`;}
+function cdTick(){document.querySelectorAll('[data-cd]').forEach(e=>{const left=+e.dataset.cd-Date.now(),on=left>0&&left<=CD_MS;e.hidden=!on;if(on){const t=cdText(left);if(e.textContent!==t)e.textContent=t;}});}
 function clock(){
+  cdTick();
   const n=new Date();$('#clock').textContent=n.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
   if(!S)return;timerTick();const sc=scheduleNow();
   $('#nowpill').innerHTML=(sc.cur?`<b>Now</b> ${esc(sc.cur.label)}${sc.cur.p?' <span class="lbl">('+esc(sc.cur.p)+')</span>':''}`:'<b>Free time</b>')+(sc.next?`<span class="sep">·</span><b>Next</b> ${esc(sc.next.label)} at ${fmt(sc.next.start)}`:'');
@@ -2880,7 +2891,7 @@ async function vToday(m){
   const dow=now.getDay(),target=dow===6?S.targets.sat:dow===0?S.targets.sun:S.targets.weekday;
   const fh=(d.focus_today||0)/60,pct=target?Math.min(1,fh/target):0,today0=new Date(now.toDateString());
   const ms=(S.milestones||[]).map(x=>{const dt=new Date(x.date+'T00:00:00'),days=Math.ceil((dt-today0)/864e5);
-    return `<div class="glass card stat" data-go="settings" title="Edit milestones in Settings"><div class="ringwrap">${ring(Math.max(0,1-days/60),days<=7?'var(--warn)':'var(--acc)')}<div class="ringval">${days}<small>d</small></div></div><div><div class="lbl">${esc(x.label)}</div><div class="strong">${dt.toDateString()}</div></div></div>`;}).join('');
+    return `<div class="glass card stat" data-go="settings" title="Edit milestones in Settings"><div class="ringwrap">${ring(Math.max(0,1-days/60),days<=7?'var(--warn)':'var(--acc)')}<div class="ringval">${days}<small>d</small></div></div><div><div class="lbl">${esc(x.label)}</div><div class="cd" data-cd="${cdTarget(x)}" title="Time left, live. Appears in the last 3 days" hidden></div><div class="strong">${dt.toDateString()}${x.time?' · '+esc(x.time):''}</div></div></div>`;}).join('');
   const ws=d.week_stats;
   let ag={rows:[]};try{ag=await api('/api/agenda?date='+ld(now));}catch(e){}
   const pcls=p=>/1/.test(p)?'p1':/2/.test(p)?'p2':/3/.test(p)?'p3':'p0';
@@ -2933,7 +2944,7 @@ async function vToday(m){
   const upd=()=>{$('#preview').textContent=line();};
   $('#lform').querySelectorAll('input,select').forEach(e=>{e.oninput=()=>{STATE.editing=true;upd();};e.onchange=e.oninput;});upd();
   $('#lsave').onclick=async()=>{await api('/api/log',{line:line()});STATE.editing=false;toast('✓ Logged — nice work');go('today',true);};
-  $('#c-cards').onclick=()=>go('cards');$('#c-mist').onclick=()=>go('mistakes');wireAgenda(ag);
+  $('#c-cards').onclick=()=>go('cards');$('#c-mist').onclick=()=>go('mistakes');wireAgenda(ag);cdTick();
   m.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this pending log entry?'))return;await api('/api/inbox',{action:'delete',index:+b.dataset.del});toast('Deleted');go('today',true);});
   m.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const i=+b.dataset.ed,sp=$('#it'+i),full=d.inbox[i],cut=full.indexOf('): '),body=cut>=0?full.slice(cut+3):full;
     STATE.editing=true;sp.innerHTML=`<input style="width:100%" value="${esc(body)}"><div class="lbl small">Enter to save · Esc to cancel</div>`;const inp=sp.querySelector('input');inp.focus();
@@ -3169,7 +3180,7 @@ async function vSettings(m){
        <label>Weekday<input id="s-tw" type="number" step="0.25" value="${s.targets.weekday}"></label><label>Saturday<input id="s-ts" type="number" step="0.25" value="${s.targets.sat}"></label>
        <label>Sunday<input id="s-tu" type="number" step="0.25" value="${s.targets.sun}"></label><label>Timer sound<select id="s-snd"><option value="1" ${s.timer.sound?'selected':''}>On</option><option value="0" ${!s.timer.sound?'selected':''}>Off</option></select></label></div></div>
      </div><div>
-      <div class="glass card"><h3>Milestones</h3><div id="s-ms">${s.milestones.map((x,i)=>`<div class="mrow"><input data-ml="${i}" value="${esc(x.label)}" placeholder="Label"><input type="date" data-md="${i}" value="${x.date}"><button class="icon" data-mx="${i}" title="Remove">🗑️</button></div>`).join('')}</div>
+      <div class="glass card"><h3>Milestones</h3><div id="s-ms">${s.milestones.map((x,i)=>`<div class="mrow"><input data-ml="${i}" value="${esc(x.label)}" placeholder="Label"><input type="date" data-md="${i}" value="${x.date}"><input type="time" data-mt="${i}" value="${esc(x.time||'')}" title="Start time (optional). The live countdown runs to this time; empty = midnight"><button class="icon" data-mx="${i}" title="Remove">🗑️</button></div>`).join('')}</div>
        <button class="ghost" id="s-madd">＋ Add milestone</button></div>
       <div class="glass card"><h3>Reminders</h3><div class="lbl small" style="margin-bottom:10px">Your weekday routine blocks come from 03-Daily-Routine.md automatically; add extra reminders here.</div>
        <div id="s-rm">${s.reminders.map((x,i)=>`<div class="rrow"><input data-rl="${i}" value="${esc(x.label)}" placeholder="Label"><input type="time" data-rt="${i}" value="${x.time}"><select data-rd="${i}">${daysOpt(x.days)}</select><button class="icon" data-rx="${i}" title="Remove">🗑️</button></div>`).join('')}</div>
@@ -3195,7 +3206,7 @@ async function vSettings(m){
     const collect=()=>{s.name=$('#s-name').value;s.refresh_seconds=+$('#s-ref').value;s.notifications=$('#s-not').value==='1';
       s.targets={weekday:+$('#s-tw').value,sat:+$('#s-ts').value,sun:+$('#s-tu').value};s.timer.sound=$('#s-snd').value==='1';
       s.app={start_with_windows:$('#s-win').checked,bubble_autostart:$('#s-bub').checked,mini_timer:$('#s-mini').checked,alerts_focus:[...m.querySelectorAll('[data-al]')].filter(x=>x.checked).map(x=>+x.dataset.al),alert_break:$('#s-albr').checked,alert_sound:$('#s-alsnd').checked};
-      s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value}));
+      s.milestones=s.milestones.map((x,i)=>({label:m.querySelector(`[data-ml="${i}"]`).value,date:m.querySelector(`[data-md="${i}"]`).value,time:m.querySelector(`[data-mt="${i}"]`).value}));
       s.reminders=s.reminders.map((x,i)=>({label:m.querySelector(`[data-rl="${i}"]`).value,time:m.querySelector(`[data-rt="${i}"]`).value,days:m.querySelector(`[data-rd="${i}"]`).value}));};
     $('#s-madd').onclick=()=>{collect();s.milestones.push({label:'',date:new Date().toISOString().slice(0,10)});draw();};
     $('#s-radd').onclick=()=>{collect();s.reminders.push({label:'',time:'09:00',days:'daily'});draw();};
