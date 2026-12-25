@@ -256,6 +256,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check("🤖 a fix shows the changed file and an Undo button", ub && /notes\/test\.md/.test(D.getElementById("botlist").textContent));
   if (ub) { ub.click(); await sleep(500); }
   check("🤖 Undo works from the panel", /Undone/.test(D.getElementById("botlist").textContent));
+  const pe = (el, t, x, y) => el.dispatchEvent(new w.MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+  const bn0 = ev("BOT.msgs.length"), bsid = ev("BOT.session"), panel = D.getElementById("botpanel");
+  pe(panel, "pointerdown", 5, 5);
+  check("🤖 a tap inside the chat keeps it open", !panel.hidden);
+  D.getElementById("botin").value = "half-typed"; pe(D.getElementById("main"), "pointerdown", 5, 5);
+  const closed = panel.hidden; bb.click();
+  check("🤖 a tap elsewhere closes the window; chat, session and draft are still there", closed && !panel.hidden && ev("BOT.msgs.length") === bn0 && bn0 > 0 && ev("BOT.session") === bsid
+    && D.getElementById("botin").value === "half-typed" && D.querySelectorAll(".bmsg").length > 0);
+  pe(D.getElementById("main"), "pointerdown", 5, 5);
+  const bx = parseFloat(bb.style.left), by = parseFloat(bb.style.top);
+  pe(bb, "pointerdown", bx + 20, by + 20); pe(bb, "pointermove", bx - 280, by - 180); pe(bb, "pointerup", bx - 280, by - 180); bb.click();
+  check("🤖 bubble drags, stays where dropped, and a drag doesn't open the chat", Math.abs(parseFloat(bb.style.left) - (bx - 300)) < 1 && Math.abs(parseFloat(bb.style.top) - (by - 200)) < 1 && panel.hidden && !!w.localStorage.getItem("dr_botpos"));
+  await sleep(80);
+  pe(bb, "pointerdown", 0, 0); pe(bb, "pointermove", 9999, 9999); pe(bb, "pointerup", 9999, 9999); await sleep(80);
+  check("🤖 bubble can't be lost off-screen", parseFloat(bb.style.left) <= w.innerWidth - 54 && parseFloat(bb.style.top) <= w.innerHeight - 54);
+  bb.click();
   ev("const _q=document.createElement('span');_q.id='qclock';document.getElementById('main').appendChild(_q);botShow()");
   check("🤖 hidden during a timed quiz", bb.hidden && D.getElementById("botpanel").hidden);
   ev("document.getElementById('qclock').remove();BOT.open=false;botDraw();botShow()");

@@ -1761,8 +1761,10 @@ body:not(.reveal) .priv:not(.peek)::selection{background:transparent}
 #privbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}#privbtn.on{background:rgba(255,159,10,.2);color:#ffb340}
 #ytbox{position:fixed;left:240px;bottom:14px;z-index:9000;width:300px;border-radius:14px;padding:6px 8px 8px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
 #ytbox iframe{width:100%;height:160px;border:0;border-radius:10px}#ytbox.min iframe{height:0}#ytbox .ythead{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;padding:2px 4px 6px}
-#botbtn{position:fixed;right:22px;bottom:22px;z-index:60;width:54px;height:54px;padding:0;border-radius:50%;font-size:26px;line-height:1;background:linear-gradient(145deg,#8e8cff,#5e5ce6);box-shadow:0 10px 28px rgba(0,0,0,.4);transition:transform .15s}
-#botbtn:hover{transform:translateY(-3px)}#botbtn.busy{animation:botp 1.4s ease-in-out infinite}@keyframes botp{50%{box-shadow:0 0 0 9px rgba(142,140,255,.25)}}@media(prefers-reduced-motion:reduce){#botbtn.busy{animation:none;outline:3px solid #8e8cff}}
+#botbtn{position:fixed;right:22px;bottom:22px;z-index:60;width:54px;height:54px;padding:0;border-radius:50%;font-size:26px;line-height:1;background:linear-gradient(145deg,#8e8cff,#5e5ce6);box-shadow:0 10px 28px rgba(0,0,0,.4);transition:transform .15s;cursor:grab;touch-action:none;user-select:none;animation:botf 5s ease-in-out infinite}
+@keyframes botf{0%,100%{translate:0 0}25%{translate:3px -5px}50%{translate:0 -9px}75%{translate:-3px -4px}}
+#botbtn:hover,#botbtn.open{animation-play-state:paused}#botbtn:hover{transform:scale(1.07)}#botbtn.drag{cursor:grabbing;transform:scale(1.14);animation:none;transition:none}@media(prefers-reduced-motion:reduce){#botbtn{animation:none}}
+#botbtn.busy{animation:botp 1.4s ease-in-out infinite,botf 5s ease-in-out infinite}@keyframes botp{50%{box-shadow:0 0 0 9px rgba(142,140,255,.25)}}@media(prefers-reduced-motion:reduce){#botbtn.busy{animation:none;outline:3px solid #8e8cff}}
 #toasts{bottom:92px}
 #botpanel{position:fixed;right:22px;bottom:88px;z-index:61;width:min(420px,calc(100vw - 44px));height:min(600px,calc(100vh - 120px));display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:var(--card);box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .bhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.bhead .seg{margin-left:auto}
@@ -2020,8 +2022,26 @@ function safeMd(t){if(!window.marked)return '<pre>'+esc(t)+'</pre>';const d=new 
 const BOT={msgs:[],session:'',mode:'ask',open:false,job:null};
 try{Object.assign(BOT,JSON.parse(sessionStorage.getItem('dr_bot')||'{}'));}catch(e){}
 function botSave(){try{sessionStorage.setItem('dr_bot',JSON.stringify({msgs:BOT.msgs.slice(-30),session:BOT.session,mode:BOT.mode,open:BOT.open,job:BOT.job}));}catch(e){}}
+/* the bubble stays where he drops it: position = share of the free space, so it also fits after a resize */
+let BPOS=(()=>{try{const p=JSON.parse(localStorage.getItem('dr_botpos'));if(p&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1)return p;}catch(e){}return{x:1,y:1};})();
+const BSZ=54,BGAP=14;
+function botPlace(){const b=$('#botbtn'),W=innerWidth,H=innerHeight;if(!b)return;
+  const x=BGAP+BPOS.x*Math.max(0,W-BSZ-2*BGAP),y=BGAP+BPOS.y*Math.max(0,H-BSZ-2*BGAP);
+  Object.assign(b.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto'});b.classList.toggle('open',!!BOT.open);
+  const p=$('#botpanel');if(!p)return;  /* chat opens beside the bubble, on the side with more room */
+  const w=Math.min(420,W-BSZ-3*BGAP),h=Math.min(600,H-2*BGAP),left=x+BSZ/2>W/2?x-w-BGAP:x+BSZ+BGAP;
+  Object.assign(p.style,{width:w+'px',height:h+'px',left:Math.max(BGAP,Math.min(left,W-w-BGAP))+'px',top:Math.max(BGAP,Math.min(y+BSZ-h,H-h-BGAP))+'px',right:'auto',bottom:'auto'});}
+function botDrag(b){let d=null;
+  b.addEventListener('pointerdown',e=>{if(e.button)return;const r=b.getBoundingClientRect();b._moved=false;d={x:e.clientX,y:e.clientY,l:parseFloat(b.style.left)||r.left,t:parseFloat(b.style.top)||r.top};try{b.setPointerCapture(e.pointerId);}catch(_){}});
+  b.addEventListener('pointermove',e=>{if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!b._moved&&Math.hypot(dx,dy)<6)return;
+    b._moved=true;b.classList.add('drag');const f=(v,m)=>Math.max(0,Math.min(1,(v-BGAP)/Math.max(1,m-BSZ-2*BGAP)));BPOS={x:f(d.l+dx,innerWidth),y:f(d.t+dy,innerHeight)};botPlace();});
+  const end=()=>{if(!d)return;d=null;b.classList.remove('drag');if(b._moved){try{localStorage.setItem('dr_botpos',JSON.stringify(BPOS));}catch(_){}setTimeout(()=>{b._moved=false;},50);}};  /* a drag is not a click */
+  b.addEventListener('pointerup',end);b.addEventListener('pointercancel',end);b.addEventListener('lostpointercapture',end);}
+addEventListener('resize',botPlace);
+/* a tap anywhere else in the app closes the chat window; the conversation (and a running answer) stays */
+document.addEventListener('pointerdown',e=>{if(!BOT.open||(e.target.closest&&e.target.closest('#botpanel,#botbtn,#toasts')))return;STATE.editing=STATE.editing&&document.activeElement!==$('#botin');BOT.open=false;botSave();botDraw();},true);
 function botShow(){const on=!!(S&&(!S.app||S.app.bot!==false))&&!$('#app').hidden&&!$('#qclock');  /* hidden in a timed quiz: that score must be yours */
-  let b=$('#botbtn');if(!b){if(!on)return;b=document.createElement('button');b.id='botbtn';b.textContent='🤖';b.title='Ask Claude: quick answers, or fix something in the app';b.onclick=()=>{BOT.open=!BOT.open;botSave();botDraw();if(BOT.open&&$('#botin'))$('#botin').focus();};document.body.appendChild(b);
+  let b=$('#botbtn');if(!b){if(!on)return;b=document.createElement('button');b.id='botbtn';b.textContent='🤖';b.title='Ask Claude: quick answers, or fix something in the app. Drag to move';b.onclick=()=>{if(b._moved){b._moved=false;return;}BOT.open=!BOT.open;botSave();botDraw();if(BOT.open&&$('#botin'))$('#botin').focus();};document.body.appendChild(b);botDrag(b);botPlace();
     if(BOT.job)botPoll();}
   b.hidden=!on;b.classList.toggle('busy',!!BOT.job);const p=$('#botpanel');if(p)p.hidden=!on||!BOT.open;else if(on&&BOT.open)botDraw();}
 function botMsg(m){if(m.who==='me')return `<div class="bmsg me">${esc(m.text)}</div>`;
@@ -2033,7 +2053,7 @@ function botList(){const l=$('#botlist');if(!l)return;const stick=l.scrollHeight
     ${['Explain this in simple words','What should I study next?','How much did I study this week?'].map(x=>`<button class="chip bsug">${x}</button>`).join('')}</div>`;
   l.querySelectorAll('.bsug').forEach(b=>b.onclick=()=>botSend(b.textContent));l.querySelectorAll('.bundo').forEach(b=>b.onclick=botUndo);maskPrivate(l);if(stick)l.scrollTop=l.scrollHeight;}
 function botDraw(){let p=$('#botpanel');if(!p){p=document.createElement('div');p.id='botpanel';p.className='glass';document.body.appendChild(p);}
-  p.hidden=!BOT.open;if(!BOT.open)return;const old=$('#botin')?$('#botin').value:'';
+  p.hidden=!BOT.open;botPlace();if(!BOT.open)return;const old=$('#botin')?$('#botin').value:'';
   p.innerHTML=`<div class="bhead"><b>🤖 Assistant</b><div class="seg"><button data-bm="ask" class="${BOT.mode==='ask'?'on':''}" title="Read-only: answers, never changes a file">💬 Ask</button><button data-bm="fix" class="${BOT.mode==='fix'?'on':''}" title="Can edit the app's code, notes, flashcards and quizzes. Checked afterwards, with Undo">🛠️ Fix</button></div>
      <button class="icon" id="botnew" title="Start a new chat">🧹</button><button class="icon" id="botx" title="Close (the chat stays)">✕</button></div>
     <div id="botlist"></div><div class="bfoot"><textarea id="botin" rows="2" placeholder="${BOT.mode==='fix'?'Describe the bug or change…':'Ask a question…'}"></textarea><button id="botgo">${BOT.job?'■ Stop':'Send'}</button></div>`;

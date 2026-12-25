@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-24 19:59 · Linux · Python 3.10.12 · quick
+Run: 2026-12-25 21:49 · Linux · Python 3.10.12 · quick
 
-**308/308 passed**
+**312/312 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 19.8 ms each |
-| timer push round-trip (app → server) | 1.2 ms avg |
-| bubble button render (cached after first) | 108 ms |
-| load /api/sync | 1090 req/s · p50 16.8 ms · p95 21.2 · p99 26.1 · errors 0 |
-| single client /api/sync | p50 1.3 ms · p95 8.1 ms |
-| load heavy pages | 222 req/s · p50 35.0 ms · p95 95.3 · errors 0 |
-| page load | 216 KB in 1.6 ms |
-| stress burst (150 parallel) | 1000 req · 378 req/s · p99 1535 ms · max 2089 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3204 requests · errors 0 · memory 36→36 MB |
+| ES256 verify (pure Python) | 18.9 ms each |
+| timer push round-trip (app → server) | 0.8 ms avg |
+| bubble button render (cached after first) | 126 ms |
+| load /api/sync | 722 req/s · p50 18.2 ms · p95 90.7 · p99 213.7 · errors 0 |
+| single client /api/sync | p50 1.1 ms · p95 1.9 ms |
+| load heavy pages | 207 req/s · p50 38.4 ms · p95 99.9 · errors 0 |
+| page load | 218 KB in 2.3 ms |
+| stress burst (150 parallel) | 1000 req · 328 req/s · p99 1844 ms · max 2223 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 3294 requests · errors 0 · memory 39→39 MB |
 
 ## 1 · Unit
 
@@ -336,6 +336,10 @@ Run: 2026-12-24 19:59 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ 🤖 an answer can't run code in the app (script, onerror, javascript: links removed)
 - ✅ 🖥️ 🤖 a fix shows the changed file and an Undo button
 - ✅ 🖥️ 🤖 Undo works from the panel
+- ✅ 🖥️ 🤖 a tap inside the chat keeps it open
+- ✅ 🖥️ 🤖 a tap elsewhere closes the window; chat, session and draft are still there
+- ✅ 🖥️ 🤖 bubble drags, stays where dropped, and a drag doesn't open the chat
+- ✅ 🖥️ 🤖 bubble can't be lost off-screen
 - ✅ 🖥️ 🤖 hidden during a timed quiz
 - ✅ 🖥️ no JavaScript errors on the page
 

@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v5.4.1 — 2026-12-25
+- feat (his ask): 🤖 the assistant bubble floats gently, drags anywhere in the app and stays where it's dropped; the chat opens beside it
+- feat (his ask): a tap elsewhere closes the chat window; the conversation, draft and running answer stay until 🧹 new chat, sign-out or the app window is closed
+- test: 312 checks
+
 ## v5.4.0 — 2026-12-24
 - feat (his ask): 🤖 in-app assistant — a bubble at the bottom right that runs the Claude Code CLI installed on this PC (`bot.py`). 💬 Ask is read-only; 🛠️ Fix may edit only the app code, notes, flashcards, quizzes and tips
 - safety: no shell; sign-in files and private tasks blocked; code changes are checked and put back automatically if broken; ↩️ Undo; hidden during timed quizzes and on the lock screen; on/off + model in Settings → App & bubble
