@@ -1745,7 +1745,7 @@ button.dgc{display:flex;flex-direction:column;gap:8px;text-align:left;padding:10
 .hc-log code{background:transparent;color:inherit}
 #reportbtn{padding:5px 11px;font-size:12.5px;white-space:nowrap}
 .repcard{max-width:560px}.repwhere{background:var(--card2);border-radius:10px;padding:8px 12px;margin:6px 0 10px;text-align:left}
-.repkinds{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.repcard textarea{width:100%;border-radius:10px;padding:10px 12px;font:inherit;background:var(--field);color:var(--text);border:1px solid var(--line2);resize:vertical}
+.repkinds{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.repcard textarea{width:100%;min-height:90px;border-radius:10px;padding:10px 12px;font:inherit;background:var(--field);color:var(--text);border:1px solid var(--line2);resize:vertical}
 .replist{margin-top:12px;text-align:left;border-top:1px solid var(--line);padding-top:8px;max-height:180px;overflow:auto}.repitem{font-size:12.5px;padding:3px 0}.repitem.done{opacity:.6}
 .mdtabs{max-width:320px;margin:0 0 12px}.dadd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dadd input{flex:1;min-width:260px}
 .dcard .dq{font-size:15.5px;font-weight:600;margin-bottom:6px}.dcard details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}.dcard .da,.dcard .dex{margin:6px 0}
@@ -1766,12 +1766,13 @@ body:not(.reveal) .priv:not(.peek)::selection{background:transparent}
 #botbtn:hover,#botbtn.open{animation-play-state:paused}#botbtn:hover{transform:scale(1.07)}#botbtn.drag{cursor:grabbing;transform:scale(1.14);animation:none;transition:none}@media(prefers-reduced-motion:reduce){#botbtn{animation:none}}
 #botbtn.busy{animation:botp 1.4s ease-in-out infinite,botf 5s ease-in-out infinite}@keyframes botp{50%{box-shadow:0 0 0 9px rgba(142,140,255,.25)}}@media(prefers-reduced-motion:reduce){#botbtn.busy{animation:none;outline:3px solid #8e8cff}}
 #toasts{bottom:92px}
+[data-theme=dark]{--botbg:rgba(30,30,40,.96)}[data-theme=light]{--botbg:rgba(252,252,254,.97)}
 #botpanel{position:fixed;right:22px;bottom:88px;z-index:61;width:min(420px,calc(100vw - 44px));height:min(600px,calc(100vh - 120px));display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:var(--card);box-shadow:0 20px 60px rgba(0,0,0,.5)}
-.bhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.bhead .seg{margin-left:auto}
+.bhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.bhead b{white-space:nowrap}.bhead .icon{color:var(--text)}.bhead .seg{margin-left:auto}.bhead .seg button{white-space:nowrap;padding:5px 10px}#botgo{flex:none;height:40px;padding:0 16px;border-radius:12px;white-space:nowrap}#botpanel.glass{background:var(--botbg)}
 #botlist{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}.bmsg{max-width:92%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
 .bmsg.me{align-self:flex-end;background:#5e5ce6;color:#fff;white-space:pre-wrap}.bmsg.ai{align-self:flex-start;background:var(--card2)}.btxt>:first-child{margin-top:0}.btxt>:last-child{margin-bottom:0}.btxt pre{overflow-x:auto;padding:8px;border-radius:8px;background:var(--field)}.btxt table{display:block;overflow-x:auto}
 .bsteps,.bwait,.bnote{font-size:12px;color:var(--mut);margin-bottom:4px}.berr{font-size:12.5px;color:var(--bad)}.bhello{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
-.bfoot{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}.bfoot textarea{flex:1;resize:none;font:inherit;font-size:13.5px;border-radius:10px;padding:8px 10px;background:var(--field);color:var(--text);border:1px solid var(--line2)}
+.bfoot{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}.bfoot{align-items:flex-end}.bfoot textarea{flex:1;min-width:0;min-height:40px;height:40px;max-height:130px;line-height:1.45;resize:none;font:inherit;font-size:13.5px;border-radius:12px;padding:9px 12px;background:var(--field);color:var(--text);border:1px solid var(--line2)}
 .cd{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--warn);white-space:nowrap;line-height:1.3}
 .qdots{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}.qdot{width:30px;height:30px;padding:0;border-radius:9px;font-size:12px;font-weight:700;background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .qdot.cur{outline:2px solid var(--acc);outline-offset:1px}.qdot.ok{background:rgba(48,209,88,.25);color:#30d158}.qdot.bad{background:rgba(255,69,58,.22);color:#ff6961}.qdot.skip{background:rgba(255,214,10,.2);color:#ffd60a}
@@ -2056,8 +2057,9 @@ function botDraw(){let p=$('#botpanel');if(!p){p=document.createElement('div');p
   p.hidden=!BOT.open;botPlace();if(!BOT.open)return;const old=$('#botin')?$('#botin').value:'';
   p.innerHTML=`<div class="bhead"><b>🤖 Assistant</b><div class="seg"><button data-bm="ask" class="${BOT.mode==='ask'?'on':''}" title="Read-only: answers, never changes a file">💬 Ask</button><button data-bm="fix" class="${BOT.mode==='fix'?'on':''}" title="Can edit the app's code, notes, flashcards and quizzes. Checked afterwards, with Undo">🛠️ Fix</button></div>
      <button class="icon" id="botnew" title="Start a new chat">🧹</button><button class="icon" id="botx" title="Close (the chat stays)">✕</button></div>
-    <div id="botlist"></div><div class="bfoot"><textarea id="botin" rows="2" placeholder="${BOT.mode==='fix'?'Describe the bug or change…':'Ask a question…'}"></textarea><button id="botgo">${BOT.job?'■ Stop':'Send'}</button></div>`;
-  const i=$('#botin');i.value=old;i.onfocus=()=>{STATE.editing=true;};i.onblur=()=>{STATE.editing=false;};
+    <div id="botlist"></div><div class="bfoot"><textarea id="botin" rows="1" placeholder="${BOT.mode==='fix'?'Describe the bug or change…':'Ask a question…'}"></textarea><button id="botgo">${BOT.job?'■ Stop':'Send'}</button></div>`;
+  const i=$('#botin');i.value=old;const fit=()=>{i.style.height='40px';i.style.height=Math.max(40,Math.min(130,i.scrollHeight+2))+'px';};i.oninput=fit;fit();  /* one line, grows while typing */
+  i.onfocus=()=>{STATE.editing=true;};i.onblur=()=>{STATE.editing=false;};
   i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!BOT.job)botSend();}else if(e.key==='Escape'){BOT.open=false;botSave();botDraw();}};
   p.querySelectorAll('[data-bm]').forEach(b=>b.onclick=()=>{BOT.mode=b.dataset.bm;botSave();botDraw();});
   $('#botx').onclick=()=>{BOT.open=false;botSave();botDraw();};

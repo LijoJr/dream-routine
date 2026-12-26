@@ -42,6 +42,11 @@ Git history starts here; everything before was built Oct 11 – Nov 25, 2026 wit
 - feat: 💡 tips — a "Before you start" popup on every sign-in (one study rule, one habit tip, one money tip; 🔀 More), a rotating reminder card on the Focus page, and a tip inside every "session over" / "break over" popup
 - feat: tips live in `tips/tips.md` (`## Section` + `- tip` lines, fully editable); starter includes a generic example
 
+## v5.4.2 — 2026-12-26
+- fix (his report): assistant chat layout — the message box took 340px and squeezed the chat; now one line that grows while typing, compact Send button, Ask/Fix on one line, solid background, 🧹 ✕ visible in the light theme
+- fix: the 🚩 report comment box had the same oversized height
+- test: 313 checks
+
 ## v5.4.1 — 2026-12-25
 - feat (his ask): 🤖 the assistant bubble floats gently, drags anywhere in the app and stays where it's dropped; the chat opens beside it
 - feat (his ask): a tap elsewhere closes the chat window; the conversation, draft and running answer stay until 🧹 new chat, sign-out or the app window is closed

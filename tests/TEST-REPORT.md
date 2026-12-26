@@ -1,22 +1,22 @@
 # 🧪 Dream Routine — test report
 
-Run: 2026-12-25 21:49 · Linux · Python 3.10.12 · quick
+Run: 2026-12-26 18:08 · Linux · Python 3.10.12 · quick
 
-**312/312 passed**
+**313/313 passed**
 
 ## 📈 Performance
 
 | Measure | Result |
 |---|---|
-| ES256 verify (pure Python) | 18.9 ms each |
-| timer push round-trip (app → server) | 0.8 ms avg |
-| bubble button render (cached after first) | 126 ms |
-| load /api/sync | 722 req/s · p50 18.2 ms · p95 90.7 · p99 213.7 · errors 0 |
-| single client /api/sync | p50 1.1 ms · p95 1.9 ms |
-| load heavy pages | 207 req/s · p50 38.4 ms · p95 99.9 · errors 0 |
-| page load | 218 KB in 2.3 ms |
-| stress burst (150 parallel) | 1000 req · 328 req/s · p99 1844 ms · max 2223 ms · errors 0 |
-| soak 8s (app+bubble traffic ×8) | 3294 requests · errors 0 · memory 39→39 MB |
+| ES256 verify (pure Python) | 26.3 ms each |
+| timer push round-trip (app → server) | 1.2 ms avg |
+| bubble button render (cached after first) | 132 ms |
+| load /api/sync | 481 req/s · p50 25.3 ms · p95 194.8 · p99 223.6 · errors 0 |
+| single client /api/sync | p50 1.5 ms · p95 2.3 ms |
+| load heavy pages | 182 req/s · p50 42.9 ms · p95 117.5 · errors 0 |
+| page load | 219 KB in 2.1 ms |
+| stress burst (150 parallel) | 1000 req · 350 req/s · p99 1446 ms · max 1722 ms · errors 0 |
+| soak 8s (app+bubble traffic ×8) | 2907 requests · errors 0 · memory 39→39 MB |
 
 ## 1 · Unit
 
@@ -332,6 +332,7 @@ Run: 2026-12-25 21:49 · Linux · Python 3.10.12 · quick
 - ✅ 🖥️ ⏳ it ticks every second
 - ✅ 🖥️ ⏳ format: 3 days = 72h 00m 00s, never negative
 - ✅ 🖥️ 🤖 bubble is on every page; panel opens on click
+- ✅ 🖥️ 🤖 message box is one line tall, so the chat gets the room
 - ✅ 🖥️ 🤖 question → answer in the panel, with the page as context
 - ✅ 🖥️ 🤖 an answer can't run code in the app (script, onerror, javascript: links removed)
 - ✅ 🖥️ 🤖 a fix shows the changed file and an Undo button

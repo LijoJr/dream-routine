@@ -244,6 +244,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ev("STATE.qtimer=false;go('today')"); await sleep(1000); ev("botShow()");
   const D = w.document, bb = D.getElementById("botbtn");
   check("🤖 bubble is on every page; panel opens on click", bb && !bb.hidden && (bb.click(), D.getElementById("botpanel") && !D.getElementById("botpanel").hidden));
+  const cs = w.getComputedStyle(D.getElementById("botin"));
+  check("🤖 message box is one line tall, so the chat gets the room", parseInt(cs.minHeight) <= 40 && parseInt(D.getElementById("botin").style.height) <= 130, cs.minHeight);
   const waitBot = async () => { for (let k = 0; k < 60 && ev("BOT.job"); k++) await sleep(150); };
   D.getElementById("botin").value = "hello bot"; D.getElementById("botgo").click(); await sleep(300); await waitBot();
   check("🤖 question → answer in the panel, with the page as context", /Echo: hello bot/.test(D.getElementById("botlist").textContent) && /Page: Today/.test(D.getElementById("botlist").textContent), D.getElementById("botlist").textContent.slice(0, 200));
